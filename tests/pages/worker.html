@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8" /><title>Drawn by a worker</title>
+<!-- A background thread draws with its own requestAnimationFrame, once into a
+     canvas it was handed and once as pictures it sends back. The bars show the
+     time as the worker sees it. -->
+<style>body { margin: 0; height: 4000px; background: #fff } canvas { position: fixed; left: 0; width: 1200px; height: 100px } #a { top: 100px } #b { top: 300px }</style>
+<canvas id="a" width="1200" height="100"></canvas>
+<canvas id="b" width="1200" height="100"></canvas>
+<script>
+  const code = `
+    let own, sent = new OffscreenCanvas(1200, 100)
+    const bar = (c, t) => { const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1200, 100); g.fillStyle = '#000'; g.fillRect((t / 10) % 1100, 0, 40, 100) }
+    onmessage = (e) => {
+      own = e.data
+      requestAnimationFrame(function f(t) {
+        bar(own, t); bar(sent, t)
+        const bmp = sent.transferToImageBitmap()
+        postMessage(bmp, [bmp])
+        requestAnimationFrame(f)
+      })
+    }`
+  const w = new Worker(URL.createObjectURL(new Blob([code])))
+  const off = a.transferControlToOffscreen()
+  w.postMessage(off, [off])
+  const g = b.getContext('2d')
+  w.onmessage = (e) => { g.clearRect(0, 0, 1200, 100); g.drawImage(e.data, 0, 0) }
+</script>

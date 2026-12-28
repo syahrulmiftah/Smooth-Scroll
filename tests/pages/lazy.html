@@ -1,0 +1,6 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><style>*{box-sizing:border-box}body{margin:0;font:18px/1.5 system-ui;color:#123}h1{font-size:64px;margin:0}h2{font-size:42px;margin:0 0 24px}h3{font-size:22px;margin:0}p{margin:0 0 12px}.c{max-width:1100px;margin:0 auto}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}.g>*{height:220px;background:#dde6ee}.pad{padding:96px 0}</style><main><section data-s style="height:700px;padding:80px 40px"><h1 data-h>Lazy</h1></section>
+<section data-s class=pad><div class=c><h2 data-h>First gallery</h2><img loading=lazy src="/slow.svg?h=620&d=300" style="display:block;width:100%"><img loading=lazy src="/slow.svg?h=380&d=500" style="display:block;width:100%"></div></section>
+<section data-s class=pad><div class=c><h2 data-h>Loaded on scroll</h2><div id=late></div></div></section>
+<section data-s class=pad><div class=c><h2 data-h>Second gallery</h2><img loading=lazy src="/slow.svg?h=700&d=400" style="display:block;width:100%"></div></section>
+<section data-s class=pad style="height:900px"><div class=c><h2 data-h>The end</h2></div></section></main>
+<script>new IntersectionObserver((e,o)=>{if(e.some(x=>x.isIntersecting)){o.disconnect();setTimeout(()=>{late.innerHTML='<div style="height:480px;background:#cfe">mounted</div>'},1700)}}).observe(late.parentElement)</script>

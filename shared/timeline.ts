@@ -1,0 +1,287 @@
+/**
+ * All scroll timing lives here. The preview and the renderer both use this
+ * file, so what you see is what gets recorded.
+ *
+ * Positions are CSS pixels on a page laid out 1440 px wide.
+ */
+
+export const PAGE_WIDTH = 1440
+
+export type Motion = 'smooth' | 'gentle' | 'glide' | 'steady'
+export type PauseMode = 'none' | 'sections' | 'even' | 'own'
+export type FormatId = '1080p' | '4k' | '9x16' | '1x1'
+export type Aspect = '16x9' | '9x16' | '1x1'
+
+export interface Format {
+  id: FormatId
+  label: string
+  aspect: Aspect
+  width: number
+  height: number
+}
+
+export const FORMATS: Record<FormatId, Format> = {
+  '1080p': { id: '1080p', label: '16:9 · 1080p', aspect: '16x9', width: 1920, height: 1080 },
+  '4k': { id: '4k', label: '16:9 · 4K', aspect: '16x9', width: 3840, height: 2160 },
+  '9x16': { id: '9x16', label: '9:16 · Shorts', aspect: '9x16', width: 1080, height: 1920 },
+  '1x1': { id: '1x1', label: '1:1', aspect: '1x1', width: 1080, height: 1080 },
+}
+
+/** Height of the browser window, in page pixels, for each shape of video. */
+export const VIEW_HEIGHT: Record<Aspect, number> = { '16x9': 810, '9x16': 2560, '1x1': 1440 }
+
+export interface Settings {
+  motion: Motion
+  /** Curve strength in percent. 100 is the standard curve, 0 is constant speed. */
+  strength: number
+  /** px per second */
+  speed: number
+  /** Seconds the frame stays still at the top, and again at the end. */
+  still: number
+  /** Longest clip in seconds, not counting the still moments. */
+  maxClip: number
+  pauseMode: PauseMode
+  evenCount: number
+  pauseLength: number
+  format: FormatId
+  fps: 60 | 30
+}
+
+export const DEFAULTS: Settings = {
+  motion: 'smooth',
+  strength: 100,
+  speed: 700,
+  still: 1,
+  maxClip: 20,
+  pauseMode: 'none',
+  evenCount: 3,
+  pauseLength: 0.8,
+  format: '1080p',
+  fps: 60,
+}
+
+export const LIMITS = {
+  strength: { min: 0, max: 200, step: 5 },
+  speed: { min: 250, max: 2000, step: 50 },
+  still: { min: 0, max: 3, step: 0.1 },
+  maxClip: { min: 5, max: 30, step: 1 },
+  evenCount: { min: 1, max: 8, step: 1 },
+  pauseLength: { min: 0.3, max: 3, step: 0.1 },
+} as const
+
+export const MAX_OWN_STOPS = 12
+
+/** No single move between two stops is shorter than this. */
+const MIN_LEG = 0.6
+/** A clip without stops scrolls for at least this long. */
+const MIN_SCROLL_NO_STOPS = 4
+/** When pauses fill the clip, the scrolling still gets this long in total. */
+const MIN_SCROLL_SQUEEZED = 1
+
+/* ------------------------------------------------------------------ easing */
+
+const LUT_SIZE = 2048
+const gentleLuts = new Map<number, Float64Array>()
+
+/** Position curve whose velocity is sin(pi t)^k. k = 1 is the classic sine ease. */
+function gentleLut(k: number): Float64Array {
+  let lut = gentleLuts.get(k)
+  if (!lut) {
+    lut = new Float64Array(LUT_SIZE + 1)
+    for (let i = 0; i < LUT_SIZE; i++) {
+      lut[i + 1] = lut[i] + Math.sin((Math.PI * (i + 0.5)) / LUT_SIZE) ** k
+    }
+    const total = lut[LUT_SIZE]
+    for (let i = 0; i <= LUT_SIZE; i++) lut[i] /= total
+    gentleLuts.set(k, lut)
+  }
+  return lut
+}
+
+/** Progress 0..1 at time 0..1 for one move. */
+export function ease(motion: Motion, t: number, strength = 100): number {
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  const s = Math.max(0, strength) / 100
+  if (motion === 'steady' || s === 0) return t
+  const p = 1 + 2 * s
+  if (motion === 'smooth') return t < 0.5 ? 0.5 * (2 * t) ** p : 1 - 0.5 * (2 - 2 * t) ** p
+  if (motion === 'glide') return 1 - (1 - t) ** p
+  const lut = gentleLut(s)
+  const x = t * LUT_SIZE
+  const i = Math.floor(x)
+  return lut[i] + (lut[i + 1] - lut[i]) * (x - i)
+}
+
+/* ---------------------------------------------------------------- timeline */
+
+export interface Segment {
+  kind: 'hold' | 'move'
+  /** Seconds */
+  start: number
+  end: number
+  from: number
+  to: number
+  /** For a pause or a move, the index in `stops` it sits on or travels to. -1 for the ends. */
+  stop: number
+}
+
+export interface Timeline {
+  segments: Segment[]
+  duration: number
+  /** Lowest scroll position reached. */
+  end: number
+  /** Lowest scroll position the page allows. */
+  pageEnd: number
+  /** Stops that made it into the video, sorted. */
+  stops: number[]
+  motion: Motion
+  strength: number
+}
+
+type TimingSettings = Pick<Settings, 'motion' | 'strength' | 'speed' | 'still' | 'maxClip' | 'pauseLength'>
+
+export const pageEndFor = (pageHeight: number, viewHeight: number) => Math.max(0, pageHeight - viewHeight)
+
+/** Where the video stops scrolling: the bottom of the page or the clip limit. */
+export const scrollEnd = (pageEnd: number, s: Pick<Settings, 'speed' | 'maxClip'>) =>
+  Math.min(pageEnd, s.speed * s.maxClip)
+
+export function buildTimeline(s: TimingSettings, pageEnd: number, wanted: number[], endAt?: number): Timeline {
+  const end = Math.min(scrollEnd(pageEnd, s), endAt ?? Infinity)
+  const stops = [...new Set(wanted)].filter((y) => y > 0 && y < end).sort((a, b) => a - b)
+  const points = [0, ...stops, end]
+
+  let legs = end > 0 ? points.slice(1).map((y, i) => Math.max(MIN_LEG, (y - points[i]) / s.speed)) : []
+  const pauses = stops.length * s.pauseLength
+  const natural = legs.reduce((a, b) => a + b, 0)
+  let scroll = natural
+  if (legs.length && !stops.length) scroll = Math.max(MIN_SCROLL_NO_STOPS, scroll)
+  // Pauses keep their length; the scrolling between them gives way.
+  if (scroll + pauses > s.maxClip) scroll = Math.max(MIN_SCROLL_SQUEEZED, s.maxClip - pauses)
+  if (natural > 0) legs = legs.map((d) => (d * scroll) / natural)
+
+  const segments: Segment[] = []
+  let t = 0
+  const push = (kind: Segment['kind'], len: number, from: number, to: number, stop: number) => {
+    if (len <= 0) return
+    segments.push({ kind, start: t, end: t + len, from, to, stop })
+    t += len
+  }
+  push('hold', s.still, 0, 0, -1)
+  legs.forEach((len, i) => {
+    const last = i === legs.length - 1
+    push('move', len, points[i], points[i + 1], last ? -1 : i)
+    if (!last) push('hold', s.pauseLength, points[i + 1], points[i + 1], i)
+  })
+  push('hold', s.still, end, end, -1)
+
+  return { segments, duration: t, end, pageEnd, stops, motion: s.motion, strength: s.strength }
+}
+
+/** Scroll position at a moment in the video. */
+export function positionAt(tl: Timeline, time: number): number {
+  for (const seg of tl.segments) {
+    if (time <= seg.end) {
+      if (seg.kind === 'hold') return seg.from
+      const p = ease(tl.motion, (time - seg.start) / (seg.end - seg.start), tl.strength)
+      return seg.from + (seg.to - seg.from) * p
+    }
+  }
+  return tl.end
+}
+
+export interface FramePlan {
+  segment: Segment
+  /** Eased progress through the segment, 0..1. Always 0 while holding. */
+  progress: number
+}
+
+/**
+ * One entry per video frame. Segment edges are rounded to whole frames first,
+ * so a 0.8 s pause at 60 fps is exactly 48 frames in the same place.
+ */
+export function planFrames(tl: Timeline, fps: number): FramePlan[] {
+  const out: FramePlan[] = []
+  for (const segment of tl.segments) {
+    const a = Math.round(segment.start * fps)
+    const b = Math.round(segment.end * fps)
+    for (let f = a; f < b; f++) {
+      out.push({
+        segment,
+        progress: segment.kind === 'hold' ? 0 : ease(tl.motion, (f - a + 1) / (b - a + 1), tl.strength),
+      })
+    }
+  }
+  return out
+}
+
+export const framePosition = ({ segment: s, progress }: FramePlan) => s.from + (s.to - s.from) * progress
+
+/* ------------------------------------------------------------------- stops */
+
+export interface Section {
+  /** Top edge of the section on the page. */
+  top: number
+  height: number
+  /** Scroll position that shows the section best, clear of any sticky header. */
+  stop: number
+  label: string
+  /** The page footer never gets its own stop: the still at the end shows it. */
+  footer?: boolean
+  /** Lets the renderer find the same element again. */
+  path: string
+}
+
+/** Stops closer together than this would look like a stutter. */
+export const MIN_SECTION_GAP = 280
+
+/**
+ * Which section stops to use, and where the clip should end.
+ * A section is only skipped if it is already on screen in a neighbouring still.
+ */
+export function sectionStops(
+  sections: Section[],
+  viewHeight: number,
+  pageEnd: number,
+  s: Pick<Settings, 'speed' | 'maxClip'>,
+): { stops: number[]; endAt?: number } {
+  const end = scrollEnd(pageEnd, s)
+  const cut = end < pageEnd
+  const stops: number[] = []
+  let previous = 0
+  for (const sec of [...sections].sort((a, b) => a.stop - b.stop)) {
+    const y = Math.round(sec.stop)
+    if (sec.footer) continue
+    if (y >= end) break
+    if (y - previous < MIN_SECTION_GAP) continue
+    if (end - y < MIN_SECTION_GAP) {
+      // Cut pages finish neatly on the section instead of just past its heading.
+      if (cut) return { stops, endAt: y }
+      const alreadySeen = sec.top + Math.min(sec.height, 160) <= previous + viewHeight
+      if (alreadySeen) continue
+    }
+    stops.push(y)
+    previous = y
+  }
+  return { stops }
+}
+
+export const evenStops = (count: number, end: number) =>
+  Array.from({ length: count }, (_, i) => Math.round((end * (i + 1)) / (count + 1)))
+
+export function timelineFor(
+  s: Settings,
+  page: { height: number; sections: Section[] },
+  own: number[],
+): Timeline {
+  const viewHeight = VIEW_HEIGHT[FORMATS[s.format].aspect]
+  const pageEnd = pageEndFor(page.height, viewHeight)
+  if (s.pauseMode === 'sections') {
+    const { stops, endAt } = sectionStops(page.sections, viewHeight, pageEnd, s)
+    return buildTimeline(s, pageEnd, stops, endAt)
+  }
+  if (s.pauseMode === 'even') return buildTimeline(s, pageEnd, evenStops(s.evenCount, scrollEnd(pageEnd, s)))
+  if (s.pauseMode === 'own') return buildTimeline(s, pageEnd, own.map(Math.round))
+  return buildTimeline(s, pageEnd, [])
+}

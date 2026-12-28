@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8" /><title>Ruler</title>
+<link rel="stylesheet" href="/slow.css?d=700" />
+<!-- Every frame of this page can be read back by a program: rows carry their
+     number in black and white cells, so the picture itself says how far down it
+     is; the fixed strip shows the frame counted by the page's own script, and
+     the green bar is moved by a CSS animation. -->
+<style>
+  body { margin: 0; background: #fff }
+  .row { position: relative; height: 64px; box-sizing: border-box; border-top: 4px solid #000 }
+  .row i { position: absolute; top: 0; height: 60px; width: 30px }
+  .strip { position: fixed; left: 800px; top: 0; width: 640px; height: 200px; background: #fff }
+  .strip i { position: absolute; top: 0; width: 30px; height: 60px }
+  .bar { position: absolute; left: 0; top: 100px; width: 40px; height: 60px; background: #000; animation: go 10s linear infinite }
+  @keyframes go { to { transform: translateX(600px) } }
+  .pic { position: absolute; left: 480px; width: 240px; height: 240px; background: center/cover }
+</style>
+<div id="rows"></div>
+<div class="strip"><div id="count"></div><div class="bar"></div></div>
+<script>
+  const bits = (n, size) => Array.from({ length: 12 }, (_, b) => `<i style="left:${b * size}px;background:${(n >> b) & 1 ? '#000' : '#fff'}"></i>`).join('')
+  rows.innerHTML = Array.from({ length: 130 }, (_, n) => `<div class="row">${bits(n, 32)}</div>`).join('')
+  // Real photos make Chrome decode pictures in the background, like on real sites.
+  for (let k = 0; k < 8; k++) {
+    const c = Object.assign(document.createElement('canvas'), { width: 1200, height: 1200 }), g = c.getContext('2d')
+    for (let i = 0; i < 3000; i++) { g.fillStyle = `hsl(${(i * 47 + k * 40) % 360} 70% 50%)`; g.fillRect((i * 137) % 1200, (i * 211) % 1200, 60, 60) }
+    const im = Object.assign(new Image(), { src: c.toDataURL(k % 2 ? 'image/jpeg' : 'image/webp'), className: 'pic' })
+    im.style.top = 200 + k * 900 + 'px'
+    document.body.append(im)
+  }
+  let n = 0
+  requestAnimationFrame(function f() { count.innerHTML = bits(n++ & 4095, 32); requestAnimationFrame(f) })
+</script>
