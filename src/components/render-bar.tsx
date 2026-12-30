@@ -1,17 +1,17 @@
-import { ArrowLeft, Download, ImageDown, Loader2 } from 'lucide-react'
+import { ArrowLeft, CircleCheck, Download, Film, FolderOpen, ImageDown, Loader2, Play } from 'lucide-react'
 import type { Render } from '@/lib/client'
 import { api } from '@/lib/client'
+import { desktop, type Saved } from '@/lib/desktop'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
-import { about, size } from '@/lib/utils-format'
-
-const SAYS: Record<Render['status'], string> = {
-  waiting: 'Waiting in line…', opening: 'Opening the page…', recording: 'Recording frame by frame…',
-  finishing: 'Finishing the video…', done: 'Your video is ready.', cancelled: '', error: '',
-}
+import { cn } from '@/lib/utils'
+import { size } from '@/lib/utils-format'
+import { Making } from './loading'
 
 export function RenderBar(p: {
   job: Render | null
+  /** Where the desktop app put the last video. */
+  saved: Saved | null
+  fps: number
   ready: boolean
   shot: { busy: boolean; label: string }
   onRender: () => void
@@ -19,34 +19,40 @@ export function RenderBar(p: {
   onBack: () => void
   onShot: () => void
 }) {
-  const { job } = p
+  const { job, saved } = p
   if (job?.status === 'done') {
     return (
-      <div className="flex flex-wrap items-center gap-2" role="status">
-        <p className="mr-auto text-sm">{SAYS.done} <span className="text-muted-foreground">{job.bytes ? size(job.bytes) : ''}</span></p>
-        <Button asChild size="lg"><a href={api.video(job.id)} download><Download /> Download again</a></Button>
+      <div className="flex animate-in flex-wrap items-center gap-2 fade-in" role="status">
+        <div className={cn('mr-auto flex min-w-0 items-center gap-2 text-sm', desktop && 'w-full')}>
+          <CircleCheck className="size-8 shrink-0 animate-in text-stop zoom-in-50" aria-hidden />
+          <div className="min-w-0">
+          <p className="font-medium">Your video is ready. <span className="font-normal text-muted-foreground">{job.bytes ? size(job.bytes) : ''}</span></p>
+          {desktop && saved && <p className="text-xs break-all text-muted-foreground">Saved as {saved.name} in {saved.folder}</p>}
+          </div>
+        </div>
+        {desktop ? (
+          <>
+            <Button size="lg" disabled={!saved} onClick={() => saved && desktop!.open(saved.name)}><Play /> Open video</Button>
+            <Button size="lg" variant="outline" disabled={!saved} onClick={() => saved && desktop!.show(saved.name)}><FolderOpen /> Show in folder</Button>
+          </>
+        ) : (
+          <Button asChild size="lg"><a href={api.video(job.id)} download><Download /> Download again</a></Button>
+        )}
         <Button variant="outline" size="lg" onClick={p.onBack}><ArrowLeft /> Back to options</Button>
       </div>
     )
   }
   if (job) {
-    const pct = Math.round(job.progress * 100)
     return (
-      <div className="flex items-center gap-4">
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex justify-between gap-3 text-sm">
-            <span role="status">{SAYS[job.status]}</span>
-            <span className="text-muted-foreground tabular-nums">{job.status === 'recording' && `${pct}%${job.secondsLeft ? ` · ${about(job.secondsLeft)} left` : ''}`}</span>
-          </div>
-          <Progress value={pct} aria-label="Making the video" />
-        </div>
+      <div className="flex items-start gap-5">
+        <Making key={job.id} job={job} fps={p.fps} />
         <Button variant="outline" size="lg" onClick={p.onCancel}>Cancel</Button>
       </div>
     )
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="lg" onClick={p.onRender} disabled={!p.ready}><Download /> Download video <span className="font-normal opacity-60">MP4</span></Button>
+      <Button size="lg" onClick={p.onRender} disabled={!p.ready}>{desktop ? <><Film /> Make video</> : <><Download /> Download video</>} <span className="font-normal opacity-60">MP4</span></Button>
       <Button size="lg" variant="outline" onClick={p.onShot} disabled={!p.ready || p.shot.busy}>
         {p.shot.busy ? <Loader2 className="animate-spin" /> : <ImageDown />} Full-page screenshot <span className="font-normal opacity-60">PNG</span>
       </Button>

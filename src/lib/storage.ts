@@ -27,7 +27,8 @@ function load(): Settings {
   if (saved.motion && ['smooth', 'gentle', 'glide', 'steady'].includes(saved.motion)) s.motion = saved.motion
   // Own stops belong to one page, so that mode isn't carried over.
   if (saved.pauseMode && ['none', 'sections', 'even'].includes(saved.pauseMode)) s.pauseMode = saved.pauseMode
-  if (saved.format && saved.format in FORMATS) s.format = saved.format
+  if (typeof saved.clean === 'boolean') s.clean = saved.clean
+  if (saved.format && (saved.format in FORMATS || saved.format === 'custom')) s.format = saved.format
   if (saved.fps === 30 || saved.fps === 60) s.fps = saved.fps
   return s
 }
@@ -47,10 +48,15 @@ export const lastUrl = {
 type Speeds = Record<string, number>
 const FIRST_GUESS: Speeds = { '1080p': 50, '4k': 170, '9x16': 75, '1x1': 45 }
 const OPENING = 5
+/** Pages take this long to load here, on average. */
+export const loadTime = {
+  get: () => { const v = read('scroll.load'); return typeof v === 'number' && v > 0 ? v : 35 },
+  learn: (seconds: number) => write('scroll.load', loadTime.get() * 0.6 + seconds * 0.4),
+}
 export const speed = {
-  estimate: (format: string, frames: number) => {
+  estimate: (format: string, frames: number, pixels: number) => {
     const known = read('scroll.speed') as Speeds | null
-    return OPENING + (frames * (known?.[format] ?? FIRST_GUESS[format])) / 1000
+    return OPENING + (frames * (known?.[format] ?? FIRST_GUESS[format] ?? 15 + pixels / 55_000)) / 1000
   },
   learn: (format: string, frames: number, seconds: number) => {
     const known = (read('scroll.speed') as Speeds | null) ?? {}

@@ -3,7 +3,7 @@ import { CircleAlert, Link2, Loader2, MapPinPlus, Pause, Play } from 'lucide-rea
 import { toast } from 'sonner'
 import type { PageState } from '../shared/api'
 import {
-  DEFAULTS, FORMATS, MAX_OWN_STOPS, PAGE_WIDTH, VIEW_HEIGHT, pageEndFor, planFrames, positionAt, sectionStops, timelineFor,
+  DEFAULTS, MAX_OWN_STOPS, PAGE_WIDTH, pageEndFor, planFrames, positionAt, sectionStops, shapeOf, timelineFor, viewOf,
   type Settings, type Timeline,
 } from '../shared/timeline'
 import { MotionPanel } from '@/components/motion-panel'
@@ -18,8 +18,9 @@ import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { Toaster } from '@/components/ui/sonner'
 import { api, save, type Render } from '@/lib/client'
+import { desktop, type Saved } from '@/lib/desktop'
 import { player, usePlaying, useTime } from '@/lib/player'
-import { lastUrl, speed, useSettings } from '@/lib/storage'
+import { lastUrl, loadTime, speed, useSettings } from '@/lib/storage'
 import { about, px, secs, size } from '@/lib/utils-format'
 
 export interface OwnStop { id: number; y: number }
@@ -52,9 +53,13 @@ export default function App() {
   const [job, setJob] = useState<Render | null>(null)
   const [shotBusy, setShotBusy] = useState(false)
 
-  const format = FORMATS[settings.format]
-  const aspect = format.aspect
-  const view = page?.views[aspect]
+  const format = shapeOf(settings)
+  const look = format.view
+  const frame_ = viewOf(look)!
+  const pixels = format.width * format.height
+  /** Sizes that take equally long to make share one name. */
+  const kind = settings.format === 'custom' ? `${format.width}x${format.height}` : settings.format
+  const view = page?.views[look]
   const host = page ? new URL(page.url).hostname.replace(/^www\./, '') : ''
 
   /* ------------------------------------------------------ loading the page */
@@ -64,7 +69,7 @@ export default function App() {
     setOpening(true)
     setProblem(null)
     try {
-      const p = await api.open(url, aspect)
+      const p = await api.open(url, look)
       lastUrl.set(url)
       player.seek(0)
       setPage(p)
@@ -86,7 +91,7 @@ export default function App() {
     let timer = 0
     const ask = async () => {
       try {
-        const p = await api.page(pageId, aspect)
+        const p = await api.page(pageId, look)
         if (live) setPage((old) => (old?.id === p.id ? p : old))
       } catch (err) {
         if (!live) return
@@ -98,7 +103,11 @@ export default function App() {
     }
     void ask()
     return () => { live = false; clearTimeout(timer) }
-  }, [pageId, aspect, settled])
+  }, [pageId, look, settled])
+
+  // How long loading takes here, so the loading screen can say what to expect.
+  const loadBegan = useRef(0)
+  useEffect(() => { loadBegan.current = performance.now() }, [pageId, look])
 
   /* --------------------------------------------------------------- timeline */
 
@@ -110,12 +119,17 @@ export default function App() {
 
   // Start moving as soon as there is something to see.
   const ready = view?.status === 'ready'
-  useEffect(() => { if (ready) player.play() }, [ready, pageId, aspect])
+  useEffect(() => {
+    if (!ready) return
+    player.play()
+    const took = (performance.now() - loadBegan.current) / 1000
+    if (took > 3) loadTime.learn(took)
+  }, [ready, pageId, look])
   useEffect(() => { if (view?.status === 'error') setProblem(view.error ?? 'This page couldn’t be loaded.') }, [view?.status, view?.error])
 
   /* ------------------------------------------------------------------ stops */
 
-  const pageEnd = view?.height ? pageEndFor(view.height, VIEW_HEIGHT[aspect]) : 0
+  const pageEnd = view?.height ? pageEndFor(view.height, frame_.height) : 0
   const clamp = (y: number) => Math.round(Math.min(pageEnd, Math.max(0, y)))
   const sorted = useMemo(() => [...stops].sort((a, b) => a.y - b.y), [stops])
   const isOwn = settings.pauseMode === 'own'
@@ -165,7 +179,7 @@ export default function App() {
   }
   const fromSections = () => {
     if (!view?.sections) return
-    const { stops: ys } = sectionStops(view.sections, VIEW_HEIGHT[aspect], pageEnd, settings)
+    const { stops: ys } = sectionStops(view.sections, frame_.height, pageEnd, settings)
     setStops(ys.slice(0, MAX_OWN_STOPS).map(own))
     setSelected(null)
     if (!ys.length) toast('No section can be stopped at in this format.')
@@ -183,11 +197,13 @@ export default function App() {
   /* ----------------------------------------------------------------- output */
 
   const frames = useMemo(() => (timeline ? planFrames(timeline, settings.fps).length : 0), [timeline, settings.fps])
-  const began = useRef({ at: 0, frames: 0, format: '' })
+  const began = useRef({ at: 0, frames: 0, format: '', look: '' })
   const render = async () => {
     if (!page) return
     try {
-      began.current = { at: 0, frames, format: settings.format }
+      setSaved(null)
+      player.pause()
+      began.current = { at: 0, frames, format: kind, look }
       setJob(await api.render(page.id, settings, stops.map((s) => s.y)))
     } catch (err) {
       toast.error((err as Error).message)
@@ -223,11 +239,23 @@ export default function App() {
     return () => { live = false; clearTimeout(timer) }
   }, [jobId, running])
 
+  // The desktop app shows progress on the taskbar, and says where files went.
+  const progress = running ? (job?.progress ?? 0) : null
+  useEffect(() => desktop?.busy(progress), [progress])
+  const [saved, setSaved] = useState<Saved | null>(null)
+  useEffect(() => desktop?.onSaved((s) => {
+    if (s.error) return void toast.error(s.error)
+    if (s.name.endsWith('.mp4')) setSaved(s)
+    else toast.success('Screenshot saved', { description: s.folder, action: { label: 'Show', onClick: () => desktop?.show(s.name) } })
+  }), [])
+
+  // The big picture is always the whole page, in the layout that was chosen.
+  const shotLook = settings.screen === PAGE_WIDTH ? `16x9${settings.clean ? '-clean' : ''}` : look
   const screenshot = async () => {
     if (!page) return
     setShotBusy(true)
     try {
-      const r = await fetch(api.file(page.id, '16x9', 'page.png'))
+      const r = await fetch(api.file(page.id, shotLook, 'page.png'))
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'The screenshot couldn’t be made.')
       const blob = URL.createObjectURL(await r.blob())
       save(blob, `${host}-full-page.png`)
@@ -238,7 +266,8 @@ export default function App() {
       setShotBusy(false)
     }
   }
-  const wideHeight = page?.views['16x9']?.height
+  const shotHeight = page?.views[shotLook]?.height
+  const sharp = settings.screen <= 500 ? 2 : 1
 
   return (
     <div className="mx-auto max-w-[1360px] px-4 py-8 sm:px-6">
@@ -270,18 +299,19 @@ export default function App() {
 
         <section aria-label="Preview" className="order-1 min-w-0 rounded-xl border bg-card p-4 lg:order-2">
           <div className="flex justify-center gap-3">
-            <div className="min-w-0" style={{ width: stageWidth(aspect) }}>
+            <div className="min-w-0" style={{ width: stageWidth(look) }}>
               <Preview
-                pageId={pageId ?? null} host={host} aspect={aspect} view={view} timeline={timeline} selectedStop={selectedStop}
+                pageId={pageId ?? null} host={host} look={look} view={view} timeline={timeline} selectedStop={selectedStop}
+                recording={jobId && running && job.live && began.current.look === look ? api.live(jobId, job.live) : null}
                 onDragStop={(y) => selected !== null && moveStop(selected, y)}
               />
             </div>
             {pageId && view?.height && timeline && (
               // The map follows the preview's height; long pages get a minimum width so markers stay usable.
-              <div className="relative shrink-0" style={{ width: `clamp(72px, ${((PAGE_WIDTH / view.height) * (aspect === '16x9' ? 380 : aspect === '1x1' ? 480 : 590)).toFixed(0)}px, 190px)` }}>
+              <div className="relative shrink-0" style={{ width: `clamp(72px, ${((frame_.width / view.height) * (frame_.width / frame_.height > 1.3 ? 380 : frame_.width / frame_.height > 0.8 ? 480 : 590)).toFixed(0)}px, 190px)` }}>
                 <div className="absolute inset-0">
                   <PageMap
-                    pageId={pageId} aspect={aspect} view={view} timeline={timeline} markers={markers} selected={selected} showing={selectedStop?.y ?? null}
+                    pageId={pageId} look={look} view={view} timeline={timeline} markers={markers} selected={selected} showing={selectedStop?.y ?? null}
                     onLook={lookAt} onGrab={grab} onMove={moveStop}
                   />
                 </div>
@@ -299,16 +329,16 @@ export default function App() {
               <div className="mt-5"><TimelineChart timeline={timeline} onScrub={clearSelection} /></div>
               <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm [&_dd]:font-medium [&_dd]:tabular-nums [&_div]:flex [&_div]:gap-1.5 [&_dt]:text-muted-foreground">
                 <div><dt>Video</dt><dd>{secs(timeline.duration)}</dd></div>
-                <div><dt>Size</dt><dd>≈ {size(BYTES[settings.format] * timeline.duration * (settings.fps === 60 ? 1 : 0.7))}</dd></div>
+                <div><dt>Size</dt><dd>≈ {size((BYTES[settings.format] ?? 250_000 + pixels * 0.35) * timeline.duration * (settings.fps === 60 ? 1 : 0.7))}</dd></div>
                 <div><dt>Format</dt><dd>{format.width}×{format.height}, {settings.fps} fps</dd></div>
-                <div><dt>Ready in</dt><dd>{about(speed.estimate(settings.format, frames))}</dd></div>
+                <div><dt>Ready in</dt><dd>{about(speed.estimate(kind, frames, pixels))}</dd></div>
                 {settings.pauseMode !== 'none' && <div><dt>Pauses</dt><dd>{timeline.stops.length}</dd></div>}
               </dl>
             </>
           ) : null}
           <Separator className="my-4" />
           <RenderBar
-            job={job} ready={!!timeline} shot={{ busy: shotBusy, label: wideHeight ? `Screenshot: ${PAGE_WIDTH} × ${px(wideHeight)}` : '' }}
+            job={job} saved={saved} fps={settings.fps} ready={!!timeline} shot={{ busy: shotBusy, label: shotHeight ? `Screenshot: ${settings.screen * sharp} × ${px(shotHeight * sharp)}` : '' }}
             onRender={render} onCancel={() => jobId && void api.cancel(jobId).catch(() => {})} onBack={() => setJob(null)} onShot={screenshot}
           />
         </section>

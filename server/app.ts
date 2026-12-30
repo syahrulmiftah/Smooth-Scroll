@@ -4,9 +4,10 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { createReadStream, statSync } from 'node:fs'
 import { Hono, type Context } from 'hono'
-import { DEFAULTS, FORMATS, LIMITS, VIEW_HEIGHT, type Aspect, type Settings } from '../shared/timeline'
+import { DEFAULTS, FORMATS, LIMITS, viewOf, type Settings, type ViewKey } from '../shared/timeline'
 import { ROOT } from './chrome'
 import { Job, jobs, openPage, pages } from './sessions'
+import { getTools, setup } from './tools'
 
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/
 
@@ -21,10 +22,12 @@ export function cleanSettings(raw: unknown): Settings {
   return {
     motion: pick(r.motion, ['smooth', 'gentle', 'glide', 'steady'] as const, DEFAULTS.motion),
     pauseMode: pick(r.pauseMode, ['none', 'sections', 'even', 'own'] as const, DEFAULTS.pauseMode),
-    format: pick(r.format, Object.keys(FORMATS) as Settings['format'][], DEFAULTS.format),
+    format: pick(r.format, [...Object.keys(FORMATS), 'custom'] as Settings['format'][], DEFAULTS.format),
     fps: pick(r.fps, [60, 30] as const, DEFAULTS.fps),
     strength: num('strength'), speed: num('speed'), still: num('still'), maxClip: num('maxClip'),
     evenCount: Math.round(num('evenCount')), pauseLength: num('pauseLength'),
+    screen: Math.round(num('screen')), videoWidth: Math.round(num('videoWidth')), videoHeight: Math.round(num('videoHeight')),
+    clean: typeof r.clean === 'boolean' ? r.clean : DEFAULTS.clean,
   }
 }
 
@@ -50,6 +53,9 @@ const send = (c: Context, file: string, type: string, download?: string) => {
   return c.body(Readable.toWeb(createReadStream(file)) as ReadableStream)
 }
 
+const picture = (c: Context, jpeg?: Buffer) =>
+  jpeg ? c.body(new Uint8Array(jpeg), 200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }) : c.json({ error: 'Not found' }, 404)
+
 export const app = new Hono()
 
 // Other websites open in your browser must not be able to talk to this server.
@@ -66,40 +72,48 @@ const readJson = async (c: Context): Promise<Record<string, unknown>> => {
   const j: unknown = await c.req.json().catch(() => null)
   return j && typeof j === 'object' ? (j as Record<string, unknown>) : {}
 }
-const isAspect = (a: unknown): a is Aspect => typeof a === 'string' && Object.hasOwn(VIEW_HEIGHT, a)
+const isView = (a: unknown): a is ViewKey => typeof a === 'string' && !!viewOf(a)
+
+app.get('/api/setup', (c) => c.json(setup))
+app.post('/api/setup', (c) => {
+  void getTools()
+  return c.json(setup)
+})
 
 app.post('/api/pages', async (c) => {
   const body = await readJson(c)
   const url = cleanUrl(body.url)
   if (!url) return c.json({ error: 'That doesn’t look like a web address. Try something like example.com.' }, 400)
-  if (!isAspect(body.aspect)) return c.json({ error: 'Unknown format.' }, 400)
+  if (!isView(body.view)) return c.json({ error: 'Unknown format.' }, 400)
   // One page at a time: the previous one makes room.
   const busy = new Set([...jobs.values()].filter((j) => !j.finished).map((j) => j.pageId))
   for (const [id, p] of pages) if (!busy.has(id)) { p.close(); pages.delete(id) }
-  return c.json(openPage(url, body.aspect).state())
+  return c.json(openPage(url, body.view).state())
 })
 
 app.get('/api/pages/:id', (c) => {
   const p = pages.get(c.req.param('id'))
   if (!p) return c.json({ error: 'This page isn’t loaded any more. Press Load again.' }, 404)
   p.used = Date.now()
-  const a = c.req.query('aspect')
-  if (isAspect(a) && !p.views.has(a)) p.view(a)
+  const a = c.req.query('view')
+  if (isView(a) && !p.views.has(a)) p.focus(a)
   return c.json(p.state())
 })
 
-app.get('/api/pages/:id/:aspect/:file', async (c) => {
+app.get('/api/pages/:id/:view/:file', async (c) => {
   const p = pages.get(c.req.param('id'))
-  const a = c.req.param('aspect')
-  if (!p || !isAspect(a)) return c.json({ error: 'Not found' }, 404)
+  const a = c.req.param('view')
+  if (!p || !isView(a)) return c.json({ error: 'Not found' }, 404)
   p.used = Date.now()
-  const dir = path.join(p.dir, a)
+  if (c.req.param('file') === 'live.jpg') return picture(c, p.views.get(a)?.live)
+  const wanted = c.req.param('file') === 'page.png' ? p.view(a) : p.views.get(a)
+  if (!wanted) return c.json({ error: 'Not found' }, 404)
+  const { dir } = wanted
   const host = new URL(p.url).hostname.replace(/^www\./, '')
   if (c.req.param('file') === 'map.jpg') return send(c, path.join(dir, 'map.jpg'), 'image/jpeg')
   if (c.req.param('file') === 'preview.mp4') return send(c, path.join(dir, 'preview.mp4'), 'video/mp4')
   if (c.req.param('file') === 'page.png') {
-    const v = p.view(a)
-    await v.photo
+    await wanted.photo
     return send(c, path.join(dir, 'page.png'), 'image/png', `${host}-full-page.png`)
   }
   return c.json({ error: 'Not found' }, 404)
@@ -119,6 +133,8 @@ app.get('/api/renders/:id', (c) => {
   const j = jobs.get(c.req.param('id'))
   return j ? c.json({ id: j.id, ...j.state }) : c.json({ error: 'That video was deleted. Make it again.' }, 404)
 })
+
+app.get('/api/renders/:id/live.jpg', (c) => picture(c, jobs.get(c.req.param('id'))?.live))
 
 app.delete('/api/renders/:id', (c) => {
   jobs.get(c.req.param('id'))?.stop.abort()

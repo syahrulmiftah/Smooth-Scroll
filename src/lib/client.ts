@@ -1,12 +1,12 @@
-import type { JobState, PageState } from '../../shared/api'
-import type { Aspect, Settings } from '../../shared/timeline'
+import type { JobState, PageState, SetupState } from '../../shared/api'
+import type { Settings, ViewKey } from '../../shared/timeline'
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response
   try {
     r = await fetch(path, init)
   } catch {
-    throw new Error('The app isn’t running. Start it again with “npm start”.')
+    throw new Error('The app isn’t running any more. Close it and start it again.')
   }
   const body = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(body.error ?? `Something went wrong (${r.status}).`)
@@ -17,13 +17,15 @@ const post = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'cont
 export type Render = JobState & { id: string }
 
 export const api = {
-  open: (url: string, aspect: Aspect) => call<PageState>('/api/pages', post({ url, aspect })),
-  page: (id: string, aspect: Aspect) => call<PageState>(`/api/pages/${id}?aspect=${aspect}`),
+  setup: (again = false) => call<SetupState>('/api/setup', again ? { method: 'POST' } : undefined),
+  open: (url: string, view: ViewKey) => call<PageState>('/api/pages', post({ url, view })),
+  page: (id: string, view: ViewKey) => call<PageState>(`/api/pages/${id}?view=${view}`),
   render: (pageId: string, settings: Settings, own: number[]) => call<Render>('/api/renders', post({ pageId, settings, own })),
   renderState: (id: string) => call<Render>(`/api/renders/${id}`),
   cancel: (id: string) => call<{ ok: true }>(`/api/renders/${id}`, { method: 'DELETE' }),
-  file: (pageId: string, aspect: Aspect, name: 'map.jpg' | 'preview.mp4' | 'page.png', version = '') => `/api/pages/${pageId}/${aspect}/${name}${version && `?${version}`}`,
+  file: (pageId: string, view: ViewKey, name: 'map.jpg' | 'preview.mp4' | 'page.png' | 'live.jpg', version = '') => `/api/pages/${pageId}/${view}/${name}${version && `?${version}`}`,
   video: (id: string) => `/api/renders/${id}/file`,
+  live: (id: string, version: number) => `/api/renders/${id}/live.jpg?${version}`,
 }
 
 export function save(href: string, name = '') {

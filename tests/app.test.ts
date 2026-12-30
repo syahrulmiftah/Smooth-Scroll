@@ -37,7 +37,7 @@ describe('local server', () => {
   })
 
   it('explains a bad address', async () => {
-    const r = await ask('/api/pages', { method: 'POST', body: JSON.stringify({ url: 'nope', aspect: '16x9' }) })
+    const r = await ask('/api/pages', { method: 'POST', body: JSON.stringify({ url: 'nope', view: '16x9' }) })
     expect(r.status).toBe(400)
     expect((await r.json()).error).toMatch(/web address/)
   })

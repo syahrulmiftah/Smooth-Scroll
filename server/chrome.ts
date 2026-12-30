@@ -6,10 +6,12 @@ import puppeteer, { type Browser, type CDPSession, type Page } from 'puppeteer-c
 import { PAGE_WIDTH } from '../shared/timeline'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+/** Downloads and temporary files. The installed app keeps them outside its own folder. */
+export const DATA = process.env.SCROLL_DATA || ROOT
 const inpage = (f: string) => readFileSync(path.join(ROOT, 'server/inpage', f), 'utf8')
 
 export function chromePath(): string {
-  const base = path.join(ROOT, '.chrome/chrome-headless-shell')
+  const base = path.join(DATA, '.chrome/chrome-headless-shell')
   const dir = existsSync(base) && readdirSync(base).filter((d) => d.startsWith('win64-')).sort().at(-1)
   if (!dir) throw new Error('Headless Chrome is missing. Run: npm run setup')
   return path.join(base, dir, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe')
@@ -35,6 +37,10 @@ export class LostFrame extends PageError {
 export interface OpenOptions {
   url: string
   viewHeight: number
+  /** Page pixels across. */
+  viewWidth?: number
+  /** Hide cookie banners and chat bubbles. */
+  clean?: boolean
   /** Video pixels per page pixel. */
   scale: number
   stepped: boolean
@@ -79,7 +85,7 @@ export class Tab {
   private async start(o: OpenOptions) {
     const root = await this.browser.target().createCDPSession()
     const { targetId } = await root.send('Target.createTarget', {
-      url: 'about:blank', width: PAGE_WIDTH, height: o.viewHeight, enableBeginFrameControl: o.stepped,
+      url: 'about:blank', width: o.viewWidth ?? PAGE_WIDTH, height: o.viewHeight, enableBeginFrameControl: o.stepped,
     })
     const target = await this.browser.waitForTarget((t) => (t as unknown as { _targetId: string })._targetId === targetId)
     this.page = (await target.page())!
@@ -87,11 +93,19 @@ export class Tab {
     await this.cdp.send('Page.enable')
     await this.cdp.send('Network.enable')
     this.trackRequests()
+    if ((o.viewWidth ?? PAGE_WIDTH) <= 500) {
+      // Some sites only send their phone version to phones.
+      const ua = (await this.browser.userAgent()).replace(/\([^)]*\)/, '(Linux; Android 10; K)').replace(' Safari/', ' Mobile Safari/')
+      await this.cdp.send('Emulation.setUserAgentOverride', {
+        userAgent: ua, platform: 'Linux armv81',
+        userAgentMetadata: { platform: 'Android', platformVersion: '14', architecture: '', model: '', mobile: true },
+      })
+    }
     if (o.stepped) {
       await this.page.evaluateOnNewDocument(inpage('clock.js'))
       await this.watchWorkers(this.cdp)
     }
-    await this.page.evaluateOnNewDocument(inpage('page.js'))
+    await this.page.evaluateOnNewDocument(inpage('page.js') + (o.clean ? '\n;window.top === window && __ws.clean()' : ''))
     // Lazy pictures load up front, so the page has its final height from the start.
     await this.page.evaluateOnNewDocument(`new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.querySelectorAll) for (const i of [n, ...n.querySelectorAll('img[loading=lazy]')]) if (i.tagName === 'IMG' && i.loading === 'lazy') i.loading = 'eager' }).observe(document, { childList: true, subtree: true })`)
     // Ahead of Chrome's own clock, or it ignores our frame times.

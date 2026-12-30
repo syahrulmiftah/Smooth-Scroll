@@ -2,7 +2,7 @@
  * All scroll timing lives here. The preview and the renderer both use this
  * file, so what you see is what gets recorded.
  *
- * Positions are CSS pixels on a page laid out 1440 px wide.
+ * Positions are CSS pixels on the page, laid out as wide as the chosen screen.
  */
 
 export const PAGE_WIDTH = 1440
@@ -30,6 +30,53 @@ export const FORMATS: Record<FormatId, Format> = {
 /** Height of the browser window, in page pixels, for each shape of video. */
 export const VIEW_HEIGHT: Record<Aspect, number> = { '16x9': 810, '9x16': 2560, '1x1': 1440 }
 
+/** The look of the page for one kind of video: "16x9", "390x693" or either with "-clean". */
+export type ViewKey = string
+
+export interface View {
+  /** Page pixels across and down the window. */
+  width: number
+  height: number
+  /** Cookie banners and chat bubbles are hidden. */
+  clean: boolean
+}
+
+export function viewOf(key: ViewKey): View | null {
+  const m = /^(16x9|9x16|1x1|(\d{3,4})x(\d{3,4}))(-clean)?$/.exec(key)
+  if (!m) return null
+  const width = m[2] ? +m[2] : PAGE_WIDTH
+  const height = m[3] ? +m[3] : VIEW_HEIGHT[m[1] as Aspect]
+  if (width < LIMITS.screen.min || width > LIMITS.screen.max || height < 120 || height > 4800) return null
+  return { width, height, clean: !!m[4] }
+}
+
+export interface Shape {
+  /** Video pixels */
+  width: number
+  height: number
+  view: ViewKey
+}
+
+const even = (n: number) => 2 * Math.round(n / 2)
+/** As many pixels as 4K. More than that, and many players give up. */
+export const MAX_PIXELS = 3840 * 2160
+
+/** A video size that can really be made: even numbers, no extreme strips. */
+export function videoSize(width: number, height: number) {
+  const w = even(width)
+  const tall = Math.min(w * 2.5, LIMITS.videoHeight.max, MAX_PIXELS / w)
+  return { width: w, height: 2 * Math.floor(Math.min(tall, Math.max(w * 0.4, LIMITS.videoHeight.min, even(height))) / 2) }
+}
+
+/** The video size and page view that belong to these settings. */
+export function shapeOf(s: Pick<Settings, 'format' | 'screen' | 'videoWidth' | 'videoHeight' | 'clean'>): Shape {
+  const f = s.format === 'custom' ? null : FORMATS[s.format]
+  const { width, height } = f ?? videoSize(s.videoWidth, s.videoHeight)
+  const tall = Math.round((s.screen * height) / width)
+  const known = (Object.keys(VIEW_HEIGHT) as Aspect[]).find((a) => s.screen === PAGE_WIDTH && VIEW_HEIGHT[a] === tall)
+  return { width, height, view: (known ?? `${s.screen}x${tall}`) + (s.clean ? '-clean' : '') }
+}
+
 export interface Settings {
   motion: Motion
   /** Curve strength in percent. 100 is the standard curve, 0 is constant speed. */
@@ -43,8 +90,15 @@ export interface Settings {
   pauseMode: PauseMode
   evenCount: number
   pauseLength: number
-  format: FormatId
+  format: FormatId | 'custom'
   fps: 60 | 30
+  /** How wide the visitor's screen is, in page pixels. Decides between phone and computer layouts. */
+  screen: number
+  /** Used by the custom format. */
+  videoWidth: number
+  videoHeight: number
+  /** Hide cookie banners and chat bubbles. */
+  clean: boolean
 }
 
 export const DEFAULTS: Settings = {
@@ -58,6 +112,10 @@ export const DEFAULTS: Settings = {
   pauseLength: 0.8,
   format: '1080p',
   fps: 60,
+  screen: PAGE_WIDTH,
+  videoWidth: 1080,
+  videoHeight: 1350,
+  clean: true,
 }
 
 export const LIMITS = {
@@ -67,6 +125,9 @@ export const LIMITS = {
   maxClip: { min: 5, max: 30, step: 1 },
   evenCount: { min: 1, max: 8, step: 1 },
   pauseLength: { min: 0.3, max: 3, step: 0.1 },
+  screen: { min: 320, max: 1920, step: 1 },
+  videoWidth: { min: 240, max: 3840, step: 2 },
+  videoHeight: { min: 240, max: 3840, step: 2 },
 } as const
 
 export const MAX_OWN_STOPS = 12
@@ -275,7 +336,7 @@ export function timelineFor(
   page: { height: number; sections: Section[] },
   own: number[],
 ): Timeline {
-  const viewHeight = VIEW_HEIGHT[FORMATS[s.format].aspect]
+  const viewHeight = viewOf(shapeOf(s).view)!.height
   const pageEnd = pageEndFor(page.height, viewHeight)
   if (s.pauseMode === 'sections') {
     const { stops, endAt } = sectionStops(page.sections, viewHeight, pageEnd, s)

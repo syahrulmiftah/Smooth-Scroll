@@ -1,9 +1,10 @@
 import { rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
-  FORMATS, PAGE_WIDTH, VIEW_HEIGHT, planFrames,
-  type Aspect, type FormatId, type Section, type Timeline,
+  FORMATS, planFrames, viewOf,
+  type FormatId, type Section, type Shape, type Timeline, type View, type ViewKey,
 } from '../shared/timeline'
+import type { Scan } from '../shared/api'
 import { LostFrame, PageError, Tab } from './chrome'
 import { Encoder, ffmpeg } from './encode'
 
@@ -15,15 +16,50 @@ export interface Scouted {
   photo: Promise<void>
 }
 
+const view = (key: ViewKey): View => {
+  const v = viewOf(key)
+  if (!v) throw new Error(`Unknown view: ${key}`)
+  return v
+}
+/** Phone pages are photographed sharper, because they are so narrow. */
+const sharpness = (v: View) => (v.width <= 500 ? 2 : 1)
+
+/** Reports what the page is going through, with a small picture of it now and then. */
+function follow(tab: Tab, tell: (s: Omit<Scan, 'live'>, live?: Buffer) => void) {
+  let on = true
+  let shot = 0
+  const loop = (async () => {
+    while (on) {
+      const at = await tab.run<Omit<Scan, 'live'> | null>('window.__ws && __ws.progress').catch(() => null)
+      if (!on) break
+      let live: Buffer | undefined
+      if (at && performance.now() - shot > 600) {
+        shot = performance.now()
+        const r = await tab.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 60, optimizeForSpeed: true }).catch(() => null)
+        if (r) live = Buffer.from(r.data, 'base64')
+      }
+      if (on && at) tell(at, live)
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  })()
+  return async () => { on = false; await loop }
+}
+
 /** Open the page like a visitor, find its sections and photograph all of it. */
-export async function scout(url: string, aspect: Aspect, dir: string, signal?: AbortSignal, careful = true): Promise<Scouted> {
-  const tab = await Tab.open({ url, viewHeight: VIEW_HEIGHT[aspect], scale: 1, stepped: false, signal })
+export async function scout(
+  url: string, key: ViewKey, dir: string, signal?: AbortSignal, careful = true, tell?: (s: Omit<Scan, 'live'>, live?: Buffer) => void,
+): Promise<Scouted> {
+  const v = view(key)
+  tell?.({ phase: 'opening', progress: 0, found: 0 })
+  const tab = await Tab.open({ url, viewWidth: v.width, viewHeight: v.height, clean: v.clean, scale: sharpness(v), stepped: false, signal })
   try {
-    const found = await tab.run<Omit<Scouted, 'photo'>>('__ws.scout()')
+    const done = tell && follow(tab, tell)
+    const found = await tab.run<Omit<Scouted, 'photo'>>('__ws.scout()').finally(() => done?.())
+    tell?.({ phase: 'done', progress: 1, found: found.sections.length })
     if (found.height > 60000) throw new PageError('This page keeps growing as it scrolls, so it can’t be measured.')
-    await quickPhoto(tab, found.height, dir)
+    await quickPhoto(tab, v, found.height, dir)
     // The quick picture will do if this doesn't work out.
-    const photo = (careful ? carefulPhoto(tab, VIEW_HEIGHT[aspect], dir) : Promise.resolve()).catch(() => {}).finally(() => tab.close())
+    const photo = (careful ? carefulPhoto(tab, v, dir) : Promise.resolve()).catch(() => {}).finally(() => tab.close())
     return { ...found, photo }
   } catch (e) {
     await tab.close()
@@ -32,14 +68,14 @@ export async function scout(url: string, aspect: Aspect, dir: string, signal?: A
 }
 
 /** The whole page at once. Fast, but sites often blank out what isn't in the window. */
-async function quickPhoto(tab: Tab, height: number, dir: string) {
+async function quickPhoto(tab: Tab, v: View, height: number, dir: string) {
   const SLICE = 4000
   const full = path.join(dir, 'page.png')
   const parts: string[] = []
   for (let y = 0; y < height; y += SLICE) {
     const shot = await tab.cdp.send('Page.captureScreenshot', {
       format: 'png', captureBeyondViewport: true, optimizeForSpeed: true,
-      clip: { x: 0, y, width: PAGE_WIDTH, height: Math.min(SLICE, height - y), scale: 1 },
+      clip: { x: 0, y, width: v.width, height: Math.min(SLICE, height - y), scale: 1 },
     })
     const f = path.join(dir, `slice-${parts.length}.png`)
     await writeFile(f, Buffer.from(shot.data, 'base64'))
@@ -47,12 +83,14 @@ async function quickPhoto(tab: Tab, height: number, dir: string) {
   }
   const stack = parts.length > 1 ? ['-filter_complex', `vstack=inputs=${parts.length}`] : []
   await ffmpeg(['-loglevel', 'error', ...parts.flatMap((p) => ['-i', p]), ...stack, '-frames:v', '1', full])
-  await makeMap(full, dir)
+  await makeMap(full, dir, v, height)
   await Promise.all(parts.map((p) => unlink(p)))
 }
 
-async function makeMap(full: string, dir: string) {
-  await ffmpeg(['-loglevel', 'error', '-i', full, '-vf', 'scale=960:-2', '-q:v', '4', '-frames:v', '1', path.join(dir, 'map-new.jpg')])
+async function makeMap(full: string, dir: string, v: View, height: number) {
+  // A JPEG can't be taller than 65535 pixels.
+  const width = 2 * Math.floor(Math.min(960, v.width * 1.5, (60000 * v.width) / height) / 2)
+  await ffmpeg(['-loglevel', 'error', '-i', full, '-vf', `scale=${width}:-2`, '-q:v', '4', '-frames:v', '1', path.join(dir, 'map-new.jpg')])
   await rename(path.join(dir, 'map-new.jpg'), path.join(dir, 'map.jpg'))
 }
 
@@ -60,7 +98,9 @@ async function makeMap(full: string, dir: string) {
  * The page as a visitor sees it: scroll down, and keep only the middle of each
  * view, where everything has faded in.
  */
-async function carefulPhoto(tab: Tab, viewHeight: number, dir: string) {
+async function carefulPhoto(tab: Tab, v: View, dir: string) {
+  const viewHeight = v.height
+  const k = sharpness(v)
   const max = Math.floor(await tab.run<number>('__ws.max()'))
   const step = Math.round(viewHeight * 0.6)
   const parts: { file: string; from: number; height: number }[] = []
@@ -80,11 +120,11 @@ async function carefulPhoto(tab: Tab, viewHeight: number, dir: string) {
     done = end
     if (last) break
   }
-  const cut = parts.map((p, i) => `[${i}]crop=${PAGE_WIDTH}:${p.height}:0:${p.from}[p${i}]`).join(';')
+  const cut = parts.map((p, i) => `[${i}]crop=${v.width * k}:${p.height * k}:0:${p.from * k}[p${i}]`).join(';')
   const join = parts.length > 1 ? `${parts.map((_, i) => `[p${i}]`).join('')}vstack=inputs=${parts.length}[all]` : '[p0]null[all]'
   const full = path.join(dir, 'page-new.png')
   await ffmpeg(['-loglevel', 'error', ...parts.flatMap((p) => ['-i', p.file]), '-filter_complex', `${cut};${join}`, '-map', '[all]', '-frames:v', '1', full])
-  await makeMap(full, dir)
+  await makeMap(full, dir, v, max + viewHeight)
   await rename(full, path.join(dir, 'page.png'))
   await Promise.all(parts.map((p) => unlink(p.file)))
 }
@@ -96,11 +136,17 @@ export interface PreviewInfo {
   step: number
 }
 
-const PREVIEW_SIZE: Record<Aspect, [number, number]> = { '16x9': [1080, 608], '9x16': [720, 1280], '1x1': [720, 720] }
+const PREVIEW_SIZE: Record<string, [number, number]> = { '16x9': [1080, 608], '9x16': [720, 1280], '1x1': [720, 720] }
+function previewSize(key: ViewKey, v: View): [number, number] {
+  const known = PREVIEW_SIZE[key.replace('-clean', '')]
+  if (known) return known
+  const width = 2 * Math.round(Math.min(1080, Math.sqrt((650_000 * v.width) / v.height)) / 2)
+  return [width, 2 * Math.round((width * v.height) / v.width / 2)]
+}
 
-async function openStepped(url: string, viewHeight: number, scale: number, signal?: AbortSignal) {
+async function openStepped(url: string, v: View, scale: number, signal?: AbortSignal) {
   for (let again = true; ; again = false) {
-    const tab = await Tab.open({ url, viewHeight, scale, stepped: true, signal })
+    const tab = await Tab.open({ url, viewWidth: v.width, viewHeight: v.height, clean: v.clean, scale, stepped: true, signal })
     try {
       await tab.quiet(1500)
       await tab.stopPump()
@@ -130,11 +176,12 @@ async function settledFrame(tab: Tab, dt: number): Promise<Buffer | null> {
 
 /** The whole page at an even pace. The UI jumps around in it to show any scroll. */
 export async function recordPreview(
-  url: string, aspect: Aspect, file: string, onProgress: (p: number) => void, signal?: AbortSignal,
+  url: string, key: ViewKey, file: string, onProgress: (p: number) => void, signal?: AbortSignal,
 ): Promise<PreviewInfo> {
-  const [width, height] = PREVIEW_SIZE[aspect]
+  const v = view(key)
+  const [width, height] = previewSize(key, v)
   const fps = 30
-  const tab = await openStepped(url, VIEW_HEIGHT[aspect], width / PAGE_WIDTH, signal)
+  const tab = await openStepped(url, v, width / v.width, signal)
   const enc = new Encoder({ file, fps, width, height, seekable: true })
   try {
     const max = await tab.run<number>('__ws.max()')
@@ -162,22 +209,25 @@ export async function recordPreview(
 
 export interface RenderOptions {
   url: string
-  format: FormatId
+  format: FormatId | Shape
   fps: number
   timeline: Timeline
   /** Sections measured earlier, to notice if the layout has moved since. */
   sections: Section[]
   file: string
   onProgress: (phase: 'opening' | 'recording' | 'finishing', done: number, total: number) => void
+  /** Gets every frame that was drawn, to show how it's going. */
+  onFrame?: (jpeg: Buffer) => void
   signal?: AbortSignal
 }
 
 export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[]; frames: number }> {
-  const f = FORMATS[o.format]
+  const f = typeof o.format === 'string' ? { ...FORMATS[o.format], view: FORMATS[o.format].aspect } : o.format
+  const v = view(f.view)
   const plan = planFrames(o.timeline, o.fps)
   const dt = 1000 / o.fps
   o.onProgress('opening', 0, plan.length)
-  const tab = await openStepped(o.url, VIEW_HEIGHT[f.aspect], f.width / PAGE_WIDTH, o.signal)
+  const tab = await openStepped(o.url, v, f.width / v.width, o.signal)
   const enc = new Encoder({ file: o.file, fps: o.fps, width: f.width, height: f.height })
   const scroll: number[] = []
   try {
@@ -207,6 +257,7 @@ export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[];
       last = (await settledFrame(tab, dt)) ?? last
       if (!last) throw new Error('Chrome returned no picture.')
       await enc.write(last)
+      o.onFrame?.(last)
       o.onProgress('recording', i + 1, plan.length)
     }
     o.onProgress('finishing', plan.length, plan.length)

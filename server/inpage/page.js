@@ -32,10 +32,103 @@
     return Math.max(0, s.scrollHeight - (s === doc() ? innerHeight : s.clientHeight))
   }
   ws.pageHeight = () => ws.max() + innerHeight
-  ws.scrollTo = (y) => scroller().scrollTo({ top: y, behavior: 'instant' })
+  ws.scrollTo = (y) => {
+    if (cleaning) sweep()
+    scroller().scrollTo({ top: y, behavior: 'instant' })
+  }
+  /** Read from outside while scout() is busy. */
+  ws.progress = { phase: 'opening', progress: 1, found: 0 }
+
+  /* ------------------------------------------- cookie banners, chat bubbles */
+
+  const KNOWN = [
+    '#onetrust-consent-sdk', '#CybotCookiebotDialog', '#CybotCookiebotDialogBodyUnderlay', '#cookiebanner', '#usercentrics-root', '#usercentrics-cmp-ui',
+    '#didomi-host', '#qc-cmp2-container', '.qc-cmp2-container', '#truste-consent-track', '#iubenda-cs-banner', '.cky-consent-container', '.cky-overlay',
+    '#cookie-law-info-bar', '.cc-window.cc-banner', '#cmplz-cookiebanner-container', '.osano-cm-window', '#hs-eu-cookie-confirmation',
+    '[id^=sp_message_container]', '.fc-consent-root', '#klaro .cookie-modal', '#shopify-pc__banner', '#cc-main', '#axeptio_overlay', '#transcend-consent-manager',
+    '#intercom-container', '.intercom-lightweight-app', '#hubspot-messages-iframe-container', '#crisp-chatbox', '.crisp-client', '#drift-frame-controller', '#drift-widget',
+    '#launcher[title]', 'iframe#webWidget', '#chat-widget-container', '#tidio-chat', '#fc_frame', '#gorgias-chat-container', '.zsiq_floatmain', '#olark-wrapper',
+  ].join(',')
+  const COOKIE = /cookie|consent|gdpr|ccpa/i
+  const COOKIE_TEXT = /\bcookie|\bgdpr/i
+  const ANSWER = /accept|agree|allow|got it|\bok(ay)?\b|reject|decline|understand|akzept|zustimm|ablehn|accepte|refuse|acept|rechaz|accett|rifiut|aceit|accepteer|weiger|setuju|terima|同意|接受|동의|принять/i
+  const CHAT = /intercom|crisp-|drift-|zendesk|zopim|tawk|tidio|livechat|live-chat|freshchat|olark|gorgias|chat-?(widget|bubble|button|launcher|icon|box)|whatsapp|messenger/i
+  let cleaning = false
+  let dirty = false
+  let calls = 0
+  const named = (el) => [el.id, el.getAttribute('class'), el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('name')].join(' ')
+  const answers = (el) => [...el.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].slice(0, 40).some((b) => ANSWER.test(b.textContent || b.value || ''))
+  /** Holds real content, so it is never hidden, whatever it is called. */
+  const isContent = (el) => el === document.body || el === document.documentElement || !!el.querySelector('main,h1,article') || el.matches('main,article,header,footer,nav')
+
+  const nuisance = (el) => {
+    const name = named(el)
+    const cookie = COOKIE.test(name)
+    const chat = !cookie && CHAT.test(name)
+    const pos = getComputedStyle(el).position
+    const floats = pos === 'fixed' || pos === 'sticky' || el.matches('dialog[open],[role=dialog],[role=alertdialog]')
+    if (!floats && !cookie) return ''
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height || isContent(el)) return ''
+    if (chat) return floats && r.width < innerWidth * 0.95 && r.bottom > innerHeight * 0.5 && r.height < innerHeight * 0.95 ? 'chat' : ''
+    if (el.tagName === 'IFRAME') return cookie ? 'cookie' : ''
+    const text = el.textContent || ''
+    if (text.length > 6000 || !(cookie || COOKIE_TEXT.test(text)) || !answers(el)) return ''
+    return floats || r.height < 600 ? 'cookie' : ''
+  }
+  let unlocked = false
+  const hide = (el, kind) => {
+    el.setAttribute('data-ws-hidden', kind)
+    if (kind !== 'cookie') return
+    // The dimmed layer behind it, and the lock that keeps the page from scrolling.
+    for (const b of document.querySelectorAll('body > *, body > * > *')) {
+      if (b.hasAttribute('data-ws-hidden') || b.textContent.trim() || getComputedStyle(b).position !== 'fixed' || b.querySelector('img,video,canvas,svg')) continue
+      if (/overlay|backdrop|mask|dim|underlay/i.test(named(b)) && b.offsetHeight >= innerHeight * 0.95) b.setAttribute('data-ws-hidden', 'dim')
+    }
+    unlock()
+  }
+  const unlock = () => {
+    if (unlocked || !document.body) return
+    const held = [document.documentElement, document.body].some((e) => getComputedStyle(e).overflowY === 'hidden' || getComputedStyle(e).position === 'fixed')
+    if (!held || Math.max(document.body.scrollHeight, doc().scrollHeight) < innerHeight + 60) return
+    unlocked = true
+    document.documentElement.setAttribute('data-ws-unlocked', '')
+    ws.scroller = null
+  }
+  const check = (el) => {
+    if (!(el instanceof HTMLElement) || el.closest('[data-ws-hidden]')) return
+    const kind = nuisance(el)
+    if (kind) hide(el, kind)
+  }
+  const sweep = () => {
+    if (!dirty || calls++ % 10 || !document.body) return
+    dirty = false
+    if (document.querySelector(KNOWN)) unlock()
+    for (const el of document.querySelectorAll('body *')) if (!SKIP.has(el.tagName) || el.tagName === 'IFRAME' || el.tagName === 'DIALOG') check(el)
+  }
+  ws.clean = () => {
+    cleaning = dirty = true
+    const style = () => {
+      if (!document.documentElement || document.getElementById('__ws_clean')) return
+      const st = document.createElement('style')
+      st.id = '__ws_clean'
+      st.textContent = KNOWN + ',[data-ws-hidden]{display:none!important}' +
+        'html[data-ws-unlocked],html[data-ws-unlocked]>body{overflow:visible!important;position:static!important;height:auto!important}'
+      ;(document.head || document.documentElement).append(st)
+    }
+    new MutationObserver((list) => {
+      style()
+      dirty = true
+      // New boxes are looked at before they are ever drawn.
+      for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && document.body && document.body.contains(n)) { check(n); if (n.children.length < 30) for (const k of n.children) check(k) }
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden'] })
+    style()
+  }
+  ws.sweepNow = () => { if (cleaning) { dirty = true; calls = 0; sweep() } }
 
   /** Nothing on the page may pull the frame off its stop. */
   ws.tame = () => {
+    ws.sweepNow()
     if (document.getElementById('__ws_css')) return
     const st = document.createElement('style')
     st.id = '__ws_css'
@@ -293,7 +386,6 @@
 
   const wait = (ms) => new Promise((r) => (window.__clk ? window.__clk.real(r, ms) : setTimeout(r, ms)))
 
-  /** Walk down the page once so lazy content loads, then measure from the top. */
   /** Wait until the page has stopped growing. */
   const settle = async () => {
     ws.scrollTo(0)
@@ -303,16 +395,19 @@
     }
     return ws.pageHeight()
   }
+  /** Walk down the page once so lazy content loads, then measure from the top. */
   ws.scout = async ({ limit = 60000, budget = 14000 } = {}) => {
     ws.tame()
     ws.findScroller()
     const t0 = Date.now()
     for (let y = 0; y < Math.min(ws.max(), limit) && Date.now() - t0 < budget; y += innerHeight * 0.6) {
+      ws.progress = { phase: 'reading', progress: Math.min(1, Math.max(y / Math.max(1, Math.min(ws.max(), limit)), (Date.now() - t0) / budget)), found: 0 }
       ws.scrollTo(y)
       await wait(110)
     }
     ws.scrollTo(ws.max())
     await wait(250)
+    ws.sweepNow()
     let height = await settle()
     let result = await measure()
     // Something arrived while measuring and moved the rest: measure again.
@@ -329,7 +424,8 @@
   const measure = async () => {
     const found = ws.sections()
     const result = []
-    for (const sec of found) {
+    for (const [i, sec] of found.entries()) {
+      ws.progress = { phase: 'sections', progress: i / found.length, found: i + 1 }
       let header = 0
       // A section that begins near the top of the page is what the video opens on.
       let stop = 0

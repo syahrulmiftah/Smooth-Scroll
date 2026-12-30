@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 import ffmpegPath from 'ffmpeg-static'
+import { DATA } from './chrome'
 
-export const FFMPEG = ffmpegPath as unknown as string
+export const FFMPEG = process.env.SCROLL_DATA ? path.join(DATA, 'ffmpeg.exe') : (ffmpegPath as unknown as string)
 
 export function ffmpeg(args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((ok, fail) => {

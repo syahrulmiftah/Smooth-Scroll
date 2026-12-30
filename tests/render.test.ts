@@ -14,8 +14,8 @@ beforeAll(async () => {
 })
 afterAll(() => site.close())
 
-async function make(page: string, over: Partial<Settings>, name: string) {
-  const s = { ...DEFAULTS, ...over }
+async function make(page: string, over: Partial<Settings> & { format?: FormatId }, name: string) {
+  const s = { ...DEFAULTS, format: '1080p' as FormatId, ...over }
   const url = `${site.base}/${page}.html`
   const work = path.join(dir, name)
   rmSync(work, { recursive: true, force: true })

@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Banners</title>
+<!-- A cookie wall that locks scrolling, a chat bubble that slides in late, and floating parts that belong to the site. -->
+<style>*{box-sizing:border-box}body{margin:0;background:#fff;font:18px system-ui}body.locked{overflow:hidden}
+header{position:fixed;top:0;left:0;width:100%;height:60px;background:#06c;z-index:5}
+.own{position:fixed;left:20px;bottom:20px;width:140px;height:38px;background:#06c}
+.wall{position:fixed;left:20%;right:20%;bottom:30%;height:200px;background:#000;color:#fff;z-index:99}
+.page-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:98}
+.bubble{position:fixed;right:20px;bottom:20px;width:60px;height:60px;background:#000;z-index:97}
+section{height:900px;padding:100px 40px}</style>
+<body class=locked><header>Shop <a href="#">Cookies</a></header>
+<section><h1>One</h1></section><section><h2>Two</h2></section><section><h2>Our cookies are baked daily</h2><button>Accept order</button></section><section><h2>Four</h2></section>
+<div class=own></div><div class=page-overlay></div>
+<div class=wall><p>We use cookies to improve your visit.</p><button>Accept all</button><button>Reject</button></div>
+<script>setTimeout(()=>{const b=document.createElement('div');b.className='bubble';b.id='chat-widget';document.body.append(b)},1800)
+setTimeout(()=>{const b=document.createElement('div');b.className='bubble';b.style.right='120px';b.innerHTML='<p>This site uses cookies</p><button>OK</button>';document.body.append(b)},4500)</script>

@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import {
-  FORMATS, MAX_OWN_STOPS, timelineFor, type Aspect, type Section, type Settings,
+  MAX_OWN_STOPS, shapeOf, timelineFor, type Section, type Settings, type ViewKey,
 } from '../shared/timeline'
-import type { JobState, PageState, ViewState } from '../shared/api'
-import { PageError, ROOT } from './chrome'
+import type { JobState, PageState, Scan, ViewState } from '../shared/api'
+import { DATA, PageError } from './chrome'
 import { recordPreview, renderVideo, scout, type PreviewInfo } from './record'
 
-const TMP = path.join(ROOT, '.tmp')
+const TMP = path.join(DATA, '.tmp')
 const HOUR = 3600_000
 
 /** Lets only so many jobs run at once; the rest wait their turn. */
@@ -53,12 +53,18 @@ interface View {
   height: number
   measured: Promise<void>
   photo: Promise<void>
+  stop: AbortController
+  /** The newest small picture of the page being read. */
+  live?: Buffer
+  /** Videos being made that need this view. */
+  users: number
 }
 
 export class PageSession {
   readonly id = randomUUID()
   readonly dir = path.join(TMP, this.id)
-  readonly views = new Map<Aspect, View>()
+  readonly views = new Map<ViewKey, View>()
+  private made = 0
   readonly stop = new AbortController()
   used = Date.now()
   title = ''
@@ -67,14 +73,24 @@ export class PageSession {
   }
 
   /** Measure the page and record its preview for one shape of video. */
-  view(aspect: Aspect): View {
-    const had = this.views.get(aspect)
+  view(key: ViewKey): View {
+    const had = this.views.get(key)
     if (had && had.state.status !== 'error') return had
-    const dir = path.join(this.dir, aspect)
+    const dir = path.join(this.dir, `${key}-${++this.made}`)
     mkdirSync(dir, { recursive: true })
-    const v: View = { dir, state: { status: 'opening', progress: 0 }, sections: [], height: 0, measured: Promise.resolve(), photo: Promise.resolve() }
-    this.views.set(aspect, v)
-    const { signal } = this.stop
+    const stop = new AbortController()
+    const v: View = {
+      dir, state: { status: 'opening', progress: 0 }, sections: [], height: 0, measured: Promise.resolve(), photo: Promise.resolve(), stop, users: 0,
+    }
+    this.views.set(key, v)
+    const signal = AbortSignal.any([this.stop.signal, stop.signal])
+    let scan: Scan = { phase: 'waiting', progress: 0, found: 0, live: 0 }
+    const tell = (s: Omit<Scan, 'live'>, live?: Buffer) => {
+      if (live) v.live = live
+      scan = { ...s, live: scan.live + (live ? 1 : 0) }
+      if (v.state.status !== 'error') v.state.scan = scan
+    }
+    tell(scan)
     let info: PreviewInfo | null = null
     let photo = false
     const publish = () => {
@@ -82,6 +98,7 @@ export class PageSession {
       v.state = {
         status: info ? 'ready' : v.height ? 'recording' : 'opening',
         progress: v.state.progress,
+        scan,
         height: v.height || undefined,
         sections: v.height ? v.sections : undefined,
         preview: info && v.height ? info : undefined,
@@ -94,7 +111,7 @@ export class PageSession {
     }
     v.measured = new Promise((ok, no) => {
       v.photo = browsing.run(async () => {
-        const r = await scout(this.url, aspect, dir, signal)
+        const r = await scout(this.url, key, dir, signal, true, tell)
         v.height = r.height
         v.sections = r.sections
         this.title = r.title
@@ -106,10 +123,20 @@ export class PageSession {
       }, signal).catch(no)
     })
     v.measured.catch(fail)
-    browsing.run(() => recordPreview(this.url, aspect, path.join(dir, 'preview.mp4'), (p) => {
+    browsing.run(() => recordPreview(this.url, key, path.join(dir, 'preview.mp4'), (p) => {
       v.state.progress = p
     }, signal), signal).then((r) => { info = r; publish() }).catch(fail)
     return v
+  }
+
+  /** Give up on half-made views nobody is looking at any more. */
+  focus(key: ViewKey) {
+    for (const [k, v] of this.views) {
+      if (k === key || v.users || v.state.status === 'ready' || v.state.status === 'error') continue
+      v.stop.abort()
+      this.views.delete(k)
+    }
+    return this.view(key)
   }
 
   state(): PageState {
@@ -124,10 +151,10 @@ export class PageSession {
 
 export const pages = new Map<string, PageSession>()
 
-export function openPage(url: string, aspect: Aspect) {
+export function openPage(url: string, key: ViewKey) {
   const p = new PageSession(url)
   pages.set(p.id, p)
-  p.view(aspect)
+  p.view(key)
   return p
 }
 
@@ -142,30 +169,44 @@ export class Job {
   readonly stop = new AbortController()
   state: JobState = { status: 'waiting', progress: 0 }
   finished = 0
+  live?: Buffer
 
   constructor(page: PageSession, settings: Settings, own: number[]) {
     this.pageId = page.id
-    const f = FORMATS[settings.format]
-    this.name = `${new URL(page.url).hostname.replace(/^www\./, '')}-scroll-${f.id}-${settings.fps}fps.mp4`
+    const { width, height } = shapeOf(settings)
+    const kind = (settings.format === 'custom' ? `${width}x${height}` : settings.format) + (settings.screen === 1440 ? '' : `-screen${settings.screen}`)
+    this.name = `${new URL(page.url).hostname.replace(/^www\./, '')}-scroll-${kind}-${settings.fps}fps.mp4`
     mkdirSync(this.dir, { recursive: true })
     void this.run(page, settings, own)
   }
 
   private async run(page: PageSession, s: Settings, own: number[]) {
     const { signal } = this.stop
+    let release = () => {}
+    let pictures = 0
+    let shown = 0
     try {
       await rendering.run(async () => {
-        const view = page.view(FORMATS[s.format].aspect)
+        const shape = shapeOf(s)
+        const view = page.view(shape.view)
+        view.users++
+        release = () => { view.users-- }
         await view.measured
         signal.throwIfAborted()
         const timeline = timelineFor(s, view, own.slice(0, MAX_OWN_STOPS))
         let started = 0
         await renderVideo({
-          url: page.url, format: s.format, fps: s.fps, timeline, sections: view.sections, file: this.file, signal,
+          url: page.url, format: shape, fps: s.fps, timeline, sections: view.sections, file: this.file, signal,
+          onFrame: (jpeg) => {
+            if (performance.now() - shown < 700) return
+            shown = performance.now()
+            this.live = jpeg
+            pictures++
+          },
           onProgress: (phase, done, total) => {
             if (done === 1) started = performance.now()
             const left = done > 15 ? ((performance.now() - started) / (done - 1)) * (total - done) / 1000 : undefined
-            this.state = { status: phase, progress: done / total, secondsLeft: left }
+            this.state = { status: phase, progress: done / total, secondsLeft: left, frame: done, frames: total, live: pictures }
           },
         })
       }, signal)
@@ -173,6 +214,8 @@ export class Job {
     } catch (e) {
       this.state = signal.aborted ? { status: 'cancelled', progress: 0 } : { status: 'error', progress: 0, error: explain(e) }
     }
+    release()
+    this.live = undefined
     this.finished = Date.now()
   }
 

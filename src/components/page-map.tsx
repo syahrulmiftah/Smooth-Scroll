@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
-import { VIEW_HEIGHT, positionAt, type Aspect, type Timeline } from '../../shared/timeline'
+import { positionAt, viewOf, type Timeline, type ViewKey } from '../../shared/timeline'
 import type { ViewState } from '../../shared/api'
 import { api } from '@/lib/client'
 import { useTime } from '@/lib/player'
@@ -9,7 +9,7 @@ export interface Marker { key: number; y: number; inVideo: boolean }
 
 export function PageMap(p: {
   pageId: string
-  aspect: Aspect
+  look: ViewKey
   view: ViewState
   timeline: Timeline
   markers: Marker[]
@@ -26,7 +26,7 @@ export function PageMap(p: {
   const drag = useRef<{ key: number; offset: number } | 'look' | null>(null)
   const time = useTime()
   const height = p.view.height!
-  const vh = VIEW_HEIGHT[p.aspect]
+  const vh = viewOf(p.look)!.height
   const y = p.showing ?? positionAt(p.timeline, time)
   const pct = (v: number) => `${(v / height) * 100}%`
   const at = (e: PointerEvent) => {
@@ -66,7 +66,7 @@ export function PageMap(p: {
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}
       className="relative h-full touch-none overflow-hidden rounded-lg border bg-muted outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <img src={api.file(p.pageId, p.aspect, 'map.jpg', p.view.photo ? 'final' : '')} alt="" draggable={false} className="size-full" />
+      <img src={api.file(p.pageId, p.look, 'map.jpg', p.view.photo ? 'final' : '')} alt="" draggable={false} className="size-full" />
       <div className="absolute inset-0 bg-background/45" />
       {p.view.sections?.map((s) => <i key={s.top} className="absolute left-0 h-px w-2.5 bg-foreground" style={{ top: pct(s.top) }} title={s.label} />)}
       <div className="absolute inset-x-0 rounded-sm border-2 border-stop bg-stop/20" style={{ top: 0, height: pct(vh), transform: `translateY(${(y / vh) * 100}%)` }} />

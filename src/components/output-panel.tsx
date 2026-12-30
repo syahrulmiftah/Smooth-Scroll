@@ -1,10 +1,21 @@
 import { Plus, RotateCcw, X } from 'lucide-react'
-import { FORMATS, LIMITS, MAX_OWN_STOPS, type FormatId, type PauseMode, type Settings, type Timeline } from '../../shared/timeline'
+import { useState } from 'react'
+import { FORMATS, LIMITS, MAX_OWN_STOPS, PAGE_WIDTH, videoSize, type FormatId, type PauseMode, type Settings, type Timeline } from '../../shared/timeline'
 import type { OwnStop } from '@/App'
-import { Choice, Heading, SliderField } from './field'
+import { Choice, Heading, NumberField, SliderField } from './field'
+import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { px, secs } from '@/lib/utils-format'
 import { cn } from '@/lib/utils'
+
+const SCREENS = { phone: 390, tablet: 820, computer: PAGE_WIDTH }
+type Screen = keyof typeof SCREENS | 'custom'
+const SCREEN_HELP: Record<Screen, string> = {
+  phone: 'The site as it looks on a phone, 390 px wide.',
+  tablet: 'The site as it looks on a tablet, 820 px wide.',
+  computer: 'The site as it looks on a computer, 1440 px wide.',
+  custom: 'The site laid out for exactly this width, from 320 to 1920 px.',
+}
 
 export function OutputPanel(p: {
   s: Settings
@@ -39,6 +50,16 @@ export function OutputPanel(p: {
     const g = timeline.segments.find((x) => x.kind === 'hold' && x.stop >= 0 && x.from === Math.round(y))
     return g ? `at ${secs(g.start)}` : 'after the cut'
   }
+  const [ownScreen, setOwnScreen] = useState(!Object.values(SCREENS).includes(s.screen))
+  const screen: Screen = ownScreen ? 'custom' : ((Object.keys(SCREENS) as (keyof typeof SCREENS)[]).find((k) => SCREENS[k] === s.screen) ?? 'custom')
+  const wide = s.format === '1080p' || s.format === '4k'
+  const pickScreen = (v: Screen) => {
+    setOwnScreen(v === 'custom')
+    // A phone layout in a wide video would only show a sliver of the page.
+    if (v !== 'custom') set({ screen: SCREENS[v], ...(v === 'phone' && wide ? { format: '9x16' as const } : {}) })
+  }
+  const made = videoSize(s.videoWidth, s.videoHeight)
+  const changed = made.width !== s.videoWidth || made.height !== s.videoHeight
   return (
     <div className="space-y-6">
       <div className="space-y-4">
@@ -90,15 +111,40 @@ export function OutputPanel(p: {
           <SliderField label="Pause length" value={s.pauseLength} shown={secs(s.pauseLength)} limits={LIMITS.pauseLength} onChange={(pauseLength) => set({ pauseLength })} />
         )}
       </div>
-      <Choice
-        label="Format" value={s.format} onChange={(format) => set({ format })}
-        options={(Object.keys(FORMATS) as FormatId[]).map((id) => ({ value: id, label: FORMATS[id].label }))}
-      />
+      <div className="space-y-3">
+        <Choice
+          label="Screen" value={screen} onChange={pickScreen} help={SCREEN_HELP[screen]}
+          options={[{ value: 'phone', label: 'Phone' }, { value: 'tablet', label: 'Tablet' }, { value: 'computer', label: 'Computer' }, { value: 'custom', label: 'Custom width' }]}
+        />
+        {screen === 'custom' && <NumberField label="Screen width (px)" value={s.screen} limits={LIMITS.screen} onChange={(v) => set({ screen: v })} />}
+      </div>
+      <div className="space-y-3">
+        <Choice
+          label="Format" value={s.format} onChange={(format) => set({ format })}
+          options={[...(Object.keys(FORMATS) as FormatId[]).map((id) => ({ value: id as Settings['format'], label: FORMATS[id].label })), { value: 'custom', label: 'Custom size' }]}
+        />
+        {s.format === 'custom' && (
+          <>
+            <div className="flex items-end gap-2">
+              <NumberField label="Video width" value={s.videoWidth} limits={LIMITS.videoWidth} onChange={(videoWidth) => set({ videoWidth })} />
+              <span className="pb-1.5 text-muted-foreground">×</span>
+              <NumberField label="Video height" value={s.videoHeight} limits={LIMITS.videoHeight} onChange={(videoHeight) => set({ videoHeight })} />
+            </div>
+            <p className="text-xs text-balance text-muted-foreground">{changed ? `Will be made as ${made.width}×${made.height}, the closest size that plays everywhere.` : 'Any size from 240 to 3840, up to as many pixels as 4K.'}</p>
+          </>
+        )}
+      </div>
       <Choice
         label="Frame rate" value={String(s.fps) as '60' | '30'} onChange={(v) => set({ fps: v === '60' ? 60 : 30 })}
         options={[{ value: '60', label: '60 fps' }, { value: '30', label: '30 fps' }]}
       />
-      <Button type="button" variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={p.onReset}><RotateCcw /> Reset to defaults</Button>
+      <div className="space-y-2.5">
+        <label className="flex items-center justify-between gap-3 text-sm font-medium">
+          Hide cookie banners and chat <Switch checked={s.clean} onCheckedChange={(clean) => set({ clean })} aria-label="Hide cookie banners and chat" />
+        </label>
+        <p className="text-xs text-balance text-muted-foreground">Turn this off if something you wanted is missing.</p>
+      </div>
+      <Button type="button" variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => { setOwnScreen(false); p.onReset() }}><RotateCcw /> Reset to defaults</Button>
     </div>
   )
 }

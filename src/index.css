@@ -134,3 +134,7 @@
     @apply font-sans;
     }
 }
+
+/* Loading screens */
+@keyframes glide { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+@keyframes scan { from { transform: translateY(-60%) } to { transform: translateY(150%) } }
