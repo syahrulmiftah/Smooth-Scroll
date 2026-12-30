@@ -29,7 +29,7 @@ async function startServer() {
   while (!(await isFree(port))) port++
   origin = `http://127.0.0.1:${port}`
   server = utilityProcess.fork(path.join(__dirname, 'server/server.mjs'), [], {
-    env: { ...process.env, PORT: String(port), SCROLL_DATA: app.getPath('userData') }, serviceName: TITLE, stdio: 'inherit',
+    env: { ...process.env, PORT: String(port), SCROLL_DATA: app.getPath('userData'), SCROLL_SAVE: folder, SCROLL_EXE: process.execPath }, serviceName: TITLE, stdio: 'inherit',
   })
   server.on('exit', () => {
     server = null
@@ -52,6 +52,15 @@ function unusedName(name: string) {
   return out
 }
 
+/** Only when the user is doing something else. */
+function notify(title: string, body: string) {
+  if (!win || win.isFocused()) return
+  win.flashFrame(true)
+  const n = new Notification({ title, body })
+  n.on('click', () => { win?.show(); win?.focus() })
+  n.show()
+}
+
 function saveDownloads() {
   session.defaultSession.on('will-download', (_e, item) => {
     const tell = (name: string, error?: string) => win?.webContents.send('saved', { name, folder, error })
@@ -69,11 +78,7 @@ function saveDownloads() {
     item.once('done', (_e2, state) => {
       if (state !== 'completed') return tell(name, `The file couldn’t be saved in ${folder}. Is the disk full?`)
       tell(name)
-      if (!name.endsWith('.mp4') || !win || win.isFocused()) return
-      win.flashFrame(true)
-      const n = new Notification({ title: 'Your video is ready', body: name })
-      n.on('click', () => { win?.show(); win?.focus() })
-      n.show()
+      if (name.endsWith('.mp4')) notify('Your video is ready', name)
     })
   })
 }
@@ -105,7 +110,7 @@ function openWindow() {
     if (asking) return
     asking = true
     void dialog.showMessageBox(win!, {
-      type: 'question', title: TITLE, message: 'A video is still being made.', detail: 'If you close the app now, that video is lost.',
+      type: 'question', title: TITLE, message: 'A video is still being made.', detail: 'If you close the app now, unfinished videos are lost.',
       buttons: ['Keep recording', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true,
     }).then(({ response }) => {
       asking = false
@@ -129,6 +134,8 @@ else {
     win?.setProgressBar(typeof progress === 'number' ? Math.min(1, Math.max(0.01, progress)) : -1)
   })
   ipcMain.on('open', (_e, name) => { const f = mine(name); if (f) void shell.openPath(f) })
+  ipcMain.on('folder', () => { if (existsSync(folder)) void shell.openPath(folder) })
+  ipcMain.on('notify', (_e, title, text) => notify(String(title).slice(0, 100), String(text).slice(0, 200)))
   ipcMain.on('show', (_e, name) => { const f = mine(name); if (f) shell.showItemInFolder(f) })
   app.on('window-all-closed', () => app.quit())
   // The recorder closes its hidden browsers first. If that takes too long, it is stopped.

@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   open: (name) => ipcRenderer.send('open', name),
   show: (name) => ipcRenderer.send('show', name),
+  folder: () => ipcRenderer.send('folder'),
+  notify: (title, text) => ipcRenderer.send('notify', title, text),
   busy: (progress) => ipcRenderer.send('busy', progress),
 })

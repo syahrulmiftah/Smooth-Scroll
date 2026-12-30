@@ -4,6 +4,10 @@ interface Desktop {
   onSaved: (tell: (s: Saved) => void) => () => void
   open: (name: string) => void
   show: (name: string) => void
+  /** Opens the folder with all videos. */
+  folder: () => void
+  /** Tells the user, unless they are already looking at the window. */
+  notify: (title: string, text: string) => void
   busy: (progress: number | null) => void
 }
 declare global { interface Window { desktop?: Desktop } }

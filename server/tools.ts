@@ -73,7 +73,7 @@ export async function getTools() {
   busy = true
   const total = wanted.reduce((n, t) => n + t.bytes, 0)
   Object.assign(setup, { status: 'downloading', progress: 0, bytes: 0, total, error: undefined })
-  const tmp = path.join(DATA, '.download')
+  const tmp = path.join(DATA, process.env.SCROLL_TMP ? '.download-ai' : '.download')
   let before = 0
   try {
     rmSync(tmp, { recursive: true, force: true })
@@ -96,7 +96,9 @@ export async function getTools() {
       // Moved into place only when complete, so stopping halfway can't leave a broken tool.
       await t.unpack(file, ready)
       mkdirSync(path.dirname(t.target), { recursive: true })
-      renameSync(ready, t.target)
+      // The app and an AI may both have been fetching it.
+      if (existsSync(t.target)) rmSync(ready, { recursive: true, force: true })
+      else renameSync(ready, t.target)
     }
     Object.assign(setup, { status: 'ready', progress: 1 })
   } catch (e) {

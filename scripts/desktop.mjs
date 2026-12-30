@@ -13,7 +13,8 @@ await buildUi({ logLevel: 'warn' })
 cpSync('dist', `${out}/dist`, { recursive: true })
 await bundle({ entryPoints: ['desktop/main.ts'], outfile: `${out}/main.cjs`, bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], logLevel: 'warning' })
 await bundle({
-  entryPoints: ['desktop/server.ts'], outfile: `${out}/server/server.mjs`, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning',
+  // server.mjs is the recorder of the app, mcp.mjs the one an AI starts.
+  entryPoints: { server: 'desktop/server.ts', mcp: 'server/mcp.ts' }, outdir: `${out}/server`, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning',
   alias: { 'ffmpeg-static': './desktop/no-ffmpeg.ts' },
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 })

@@ -6,9 +6,12 @@ import {
 } from '../shared/timeline'
 import type { JobState, PageState, Scan, ViewState } from '../shared/api'
 import { DATA, PageError } from './chrome'
+import { bulks } from './bulk'
+import { videoName } from './save'
 import { recordPreview, renderVideo, scout, type PreviewInfo } from './record'
 
-const TMP = path.join(DATA, '.tmp')
+/** Emptied at every start. The AI connection runs next to the app, so it has a folder of its own. */
+export const TMP = process.env.SCROLL_TMP || path.join(DATA, '.tmp')
 const HOUR = 3600_000
 
 /** Lets only so many jobs run at once; the rest wait their turn. */
@@ -35,10 +38,10 @@ class Gate {
     }
   }
 }
-const browsing = new Gate(2)
-const rendering = new Gate(1)
+export const browsing = new Gate(2)
+export const rendering = new Gate(1)
 
-const explain = (e: unknown) => {
+export const explain = (e: unknown) => {
   if (e instanceof PageError) return e.message
   console.error(e)
   return 'Something went wrong while opening the page. Try loading it again.'
@@ -173,9 +176,7 @@ export class Job {
 
   constructor(page: PageSession, settings: Settings, own: number[]) {
     this.pageId = page.id
-    const { width, height } = shapeOf(settings)
-    const kind = (settings.format === 'custom' ? `${width}x${height}` : settings.format) + (settings.screen === 1440 ? '' : `-screen${settings.screen}`)
-    this.name = `${new URL(page.url).hostname.replace(/^www\./, '')}-scroll-${kind}-${settings.fps}fps.mp4`
+    this.name = videoName(page.url, settings)
     mkdirSync(this.dir, { recursive: true })
     void this.run(page, settings, own)
   }
@@ -234,12 +235,14 @@ export function startUpkeep() {
   rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   setInterval(() => {
     const now = Date.now()
+    for (const [id, b] of bulks) if (b.finished && now - b.finished > 24 * HOUR) bulks.delete(id)
     for (const [id, j] of jobs) if (j.finished && now - j.finished > HOUR) { j.remove(); jobs.delete(id) }
     for (const [id, p] of pages) if (now - p.used > HOUR) { p.close(); pages.delete(id) }
   }, 60_000).unref()
 }
 
 export function closeAll() {
+  for (const b of bulks.values()) b.cancel()
   for (const j of jobs.values()) j.stop.abort()
   for (const p of pages.values()) p.stop.abort()
 }

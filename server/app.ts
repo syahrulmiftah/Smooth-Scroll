@@ -5,6 +5,8 @@ import { Readable } from 'node:stream'
 import { createReadStream, statSync } from 'node:fs'
 import { Hono, type Context } from 'hono'
 import { DEFAULTS, FORMATS, LIMITS, viewOf, type Settings, type ViewKey } from '../shared/timeline'
+import { bulkSettings, MAX_BULK, splitLinks } from '../shared/bulk'
+import { bulks, startBulk } from './bulk'
 import { ROOT } from './chrome'
 import { Job, jobs, openPage, pages } from './sessions'
 import { getTools, setup } from './tools'
@@ -145,6 +147,51 @@ app.get('/api/renders/:id/file', (c) => {
   const j = jobs.get(c.req.param('id'))
   if (j?.state.status !== 'done') return c.json({ error: 'That video was deleted. Make it again.' }, 404)
   return send(c, j.file, 'video/mp4', j.name)
+})
+
+/** How an AI app starts server/mcp.ts. The installed app runs it with its own program file. */
+app.get('/api/ai', (c) => {
+  const bundled = path.join(ROOT, 'server/mcp.mjs')
+  return c.json(existsSync(bundled)
+    ? { command: process.env.SCROLL_EXE ?? process.execPath, args: [bundled], env: { ELECTRON_RUN_AS_NODE: '1' } }
+    : { command: process.execPath, args: [path.join(ROOT, 'node_modules/tsx/dist/cli.mjs'), path.join(ROOT, 'server/mcp.ts')], env: {} })
+})
+
+/* Many videos at once */
+app.post('/api/bulk', async (c) => {
+  const body = await readJson(c)
+  const links = splitLinks(String(body.links ?? ''))
+  const urls = [...new Set(links.map(cleanUrl))]
+  const bad = links.filter((l) => !cleanUrl(l))
+  if (bad.length) return c.json({ error: `${bad.length === 1 ? 'This doesn’t' : 'These don’t'} look like a web address: ${bad.slice(0, 5).join(', ')}` }, 400)
+  const widths = (Array.isArray(body.screens) ? body.screens : []).map((w) => cleanSettings({ screen: w }).screen)
+  const screens = [...new Set(widths)]
+  if (!urls.length) return c.json({ error: 'Paste at least one link.' }, 400)
+  if (!screens.length) return c.json({ error: 'Choose at least one screen.' }, 400)
+  if (urls.length * screens.length > MAX_BULK) return c.json({ error: `That’s ${urls.length * screens.length} videos. ${MAX_BULK} at a time is the most.` }, 400)
+  if ([...bulks.values()].some((b) => !b.finished)) return c.json({ error: 'Other videos are still being made.' }, 409)
+  const s = cleanSettings(body.settings)
+  return c.json(startBulk(urls.flatMap((url) => screens.map((w) => ({ url: url!, settings: bulkSettings(s, w, body.fit === true) })))).state())
+})
+app.get('/api/bulk/latest', (c) => c.json([...bulks.values()].at(-1)?.state() ?? null))
+app.get('/api/bulk/:id', (c) => {
+  const b = bulks.get(c.req.param('id'))
+  return b ? c.json(b.state()) : c.json({ error: 'That list is gone. The finished videos are still in their folder.' }, 404)
+})
+app.get('/api/bulk/:id/live.jpg', (c) => picture(c, bulks.get(c.req.param('id'))?.live))
+app.get('/api/bulk/:id/:n/file', (c) => {
+  const b = bulks.get(c.req.param('id'))
+  const name = b?.items[Number(c.req.param('n'))]?.name
+  return b && name ? send(c, path.join(b.folder, name), 'video/mp4') : c.json({ error: 'Not found' }, 404)
+})
+app.post('/api/bulk/:id/retry', (c) => {
+  const b = bulks.get(c.req.param('id'))
+  b?.retry()
+  return b ? c.json(b.state()) : c.json({ error: 'That list is gone.' }, 404)
+})
+app.delete('/api/bulk/:id', (c) => {
+  bulks.get(c.req.param('id'))?.cancel()
+  return c.json({ ok: true })
 })
 
 /* The built interface */

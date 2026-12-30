@@ -39,6 +39,19 @@ export function useSettings() {
   return [settings, setSettings] as const
 }
 
+export interface BulkPrefs { links: string; screens: number[]; fit: boolean }
+/** What the list of many websites was set to last time. */
+export function useBulkPrefs() {
+  const [prefs, setPrefs] = useState<BulkPrefs>(() => {
+    const v = read('scroll.bulk') as Partial<BulkPrefs> | null
+    const { min, max } = LIMITS.screen
+    const screens = Array.isArray(v?.screens) ? v.screens.filter((n) => Number.isInteger(n) && n >= min && n <= max) : [390, 1440]
+    return { links: typeof v?.links === 'string' ? v.links : '', screens, fit: v?.fit !== false }
+  })
+  useEffect(() => write('scroll.bulk', prefs), [prefs])
+  return [prefs, setPrefs] as const
+}
+
 export const lastUrl = {
   get: () => (typeof read('scroll.url') === 'string' ? (read('scroll.url') as string) : ''),
   set: (u: string) => write('scroll.url', u),

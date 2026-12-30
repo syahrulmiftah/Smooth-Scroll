@@ -6,6 +6,8 @@ import {
   DEFAULTS, MAX_OWN_STOPS, PAGE_WIDTH, pageEndFor, planFrames, positionAt, sectionStops, shapeOf, timelineFor, viewOf,
   type Settings, type Timeline,
 } from '../shared/timeline'
+import { AiButton } from '@/components/ai-dialog'
+import { BulkScreen, useBulk } from '@/components/bulk-screen'
 import { MotionPanel } from '@/components/motion-panel'
 import { OutputPanel } from '@/components/output-panel'
 import { PageMap, type Marker } from '@/components/page-map'
@@ -16,6 +18,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Toaster } from '@/components/ui/sonner'
 import { api, save, type Render } from '@/lib/client'
 import { desktop, type Saved } from '@/lib/desktop'
@@ -51,6 +54,7 @@ export default function App() {
   const [stops, setStops] = useState<OwnStop[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [job, setJob] = useState<Render | null>(null)
+  const [mode, setMode] = useState<'one' | 'many'>('one')
   const [shotBusy, setShotBusy] = useState(false)
 
   const format = shapeOf(settings)
@@ -240,7 +244,8 @@ export default function App() {
   }, [jobId, running])
 
   // The desktop app shows progress on the taskbar, and says where files went.
-  const progress = running ? (job?.progress ?? 0) : null
+  const bulk = useBulk()
+  const progress = running ? (job?.progress ?? 0) : bulk.progress
   useEffect(() => desktop?.busy(progress), [progress])
   const [saved, setSaved] = useState<Saved | null>(null)
   useEffect(() => desktop?.onSaved((s) => {
@@ -271,10 +276,22 @@ export default function App() {
 
   return (
     <div className="mx-auto max-w-[1360px] px-4 py-8 sm:px-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Website scroll video</h1>
-      <p className="mt-1 max-w-prose text-sm text-muted-foreground">Turn a web page into a smooth scrolling MP4, recorded frame by frame on this computer.</p>
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Website scroll video</h1>
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">Turn a web page into a smooth scrolling MP4, recorded frame by frame on this computer.</p>
+        </div>
+        <AiButton />
+      </header>
+      <Tabs value={mode} onValueChange={(v) => { player.pause(); setMode(v as typeof mode) }} className="mt-5">
+        <TabsList>
+          <TabsTrigger value="one">One website</TabsTrigger>
+          <TabsTrigger value="many">Many websites{bulk.state?.running && mode === 'one' ? ` · ${bulk.done} of ${bulk.state.items.length}` : ''}</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {mode === 'many' ? <BulkScreen bulk={bulk} settings={settings} set={set} /> : <>
 
-      <form onSubmit={load} className="mt-5 flex gap-2">
+      <form onSubmit={load} className="mt-3 flex gap-2">
         <div className="relative flex-1">
           <Link2 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
@@ -354,6 +371,7 @@ export default function App() {
           />
         </section>
       </main>
+      </>}
       <Toaster position="bottom-center" />
     </div>
   )

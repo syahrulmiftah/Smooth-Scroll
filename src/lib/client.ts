@@ -1,4 +1,5 @@
 import type { JobState, PageState, SetupState } from '../../shared/api'
+import type { BulkState } from '../../shared/bulk'
 import type { Settings, ViewKey } from '../../shared/timeline'
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -23,6 +24,16 @@ export const api = {
   render: (pageId: string, settings: Settings, own: number[]) => call<Render>('/api/renders', post({ pageId, settings, own })),
   renderState: (id: string) => call<Render>(`/api/renders/${id}`),
   cancel: (id: string) => call<{ ok: true }>(`/api/renders/${id}`, { method: 'DELETE' }),
+  bulk: {
+    start: (o: { links: string; screens: number[]; fit: boolean; settings: Settings }) => call<BulkState>('/api/bulk', post(o)),
+    latest: () => call<BulkState | null>('/api/bulk/latest'),
+    state: (id: string) => call<BulkState>(`/api/bulk/${id}`),
+    retry: (id: string) => call<BulkState>(`/api/bulk/${id}/retry`, { method: 'POST' }),
+    cancel: (id: string) => call<{ ok: true }>(`/api/bulk/${id}`, { method: 'DELETE' }),
+    live: (id: string, version: string) => `/api/bulk/${id}/live.jpg?${version}`,
+    video: (id: string, n: number) => `/api/bulk/${id}/${n}/file`,
+  },
+  ai: () => call<{ command: string; args: string[]; env: Record<string, string> }>('/api/ai'),
   file: (pageId: string, view: ViewKey, name: 'map.jpg' | 'preview.mp4' | 'page.png' | 'live.jpg', version = '') => `/api/pages/${pageId}/${view}/${name}${version && `?${version}`}`,
   video: (id: string) => `/api/renders/${id}/file`,
   live: (id: string, version: number) => `/api/renders/${id}/live.jpg?${version}`,

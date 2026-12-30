@@ -39,6 +39,24 @@ Start it from the desktop or the Start menu. To remove it, go to Windows
 **Curve strength** bends the motion curve: 0% is a constant speed, 100% is the
 standard curve, 200% starts and stops much softer with a faster middle.
 
+### Many websites at once
+
+Open **Many websites**, paste a list of links and choose the screens: phone, tablet,
+computer, or any widths you type. Every link is recorded once for each screen, one
+after the other. A link that fails doesn’t stop the rest, and you can try the failed
+ones again. Up to 200 videos per list.
+
+### Let an AI do it
+
+The app can be used by AI apps that support MCP, such as Claude. Press **Use with an
+AI** and copy the text for your AI app. Then ask for what you want, for example:
+
+> Record example.com and example.com/pricing for phone and computer, pausing on each
+> section.
+
+The app itself contains no AI. Your AI app only sends it links and settings, the
+recording happens on your computer, and the app’s window doesn’t have to be open.
+
 ## Good to know
 
 - Sites behind a login or a bot check can't be recorded.
@@ -62,6 +80,8 @@ standard curve, 200% starts and stops much softer with a faster middle.
 | `server/chrome.ts` | Opens pages and draws single frames. |
 | `server/record.ts` | Measures pages, records the preview and the video. |
 | `server/tools.ts` | Downloads Chrome and ffmpeg the first time. |
+| `server/bulk.ts` | Makes many videos, one after the other. |
+| `server/mcp.ts` | Lets an AI app make videos (MCP). |
 | `desktop/` | The desktop app’s window, saving and notifications (Electron). |
 | `src/` | The interface (React, Tailwind, shadcn). |
 

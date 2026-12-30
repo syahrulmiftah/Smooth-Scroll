@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { px, secs } from '@/lib/utils-format'
 import { cn } from '@/lib/utils'
 
-const SCREENS = { phone: 390, tablet: 820, computer: PAGE_WIDTH }
+export const SCREENS = { phone: 390, tablet: 820, computer: PAGE_WIDTH }
 type Screen = keyof typeof SCREENS | 'custom'
 const SCREEN_HELP: Record<Screen, string> = {
   phone: 'The site as it looks on a phone, 390 px wide.',
@@ -16,6 +16,54 @@ const SCREEN_HELP: Record<Screen, string> = {
   computer: 'The site as it looks on a computer, 1440 px wide.',
   custom: 'The site laid out for exactly this width, from 320 to 1920 px.',
 }
+
+type Part = { s: Settings; set: (v: Partial<Settings>) => void }
+
+/** With `fit`, there is one more choice: a shape that suits each screen. */
+export function FormatField({ s, set, fit }: Part & { fit?: { on: boolean; set: (on: boolean) => void } }) {
+  const made = videoSize(s.videoWidth, s.videoHeight)
+  const changed = made.width !== s.videoWidth || made.height !== s.videoHeight
+  const value = fit?.on ? 'fit' : s.format
+  return (
+    <div className="space-y-3">
+      <Choice
+        label="Format" value={value} onChange={(v) => { fit?.set(v === 'fit'); if (v !== 'fit') set({ format: v }) }}
+        help={fit?.on ? 'Tall for phones (1080×1920), portrait for tablets (1080×1440), wide for computers (1920×1080).' : undefined}
+        options={[
+          ...(fit ? [{ value: 'fit' as const, label: 'Fit each screen' }] : []),
+          ...(Object.keys(FORMATS) as FormatId[]).map((id) => ({ value: id as Settings['format'], label: FORMATS[id].label })),
+          { value: 'custom' as const, label: 'Custom size' },
+        ]}
+      />
+      {value === 'custom' && (
+        <>
+          <div className="flex items-end gap-2">
+            <NumberField label="Video width" value={s.videoWidth} limits={LIMITS.videoWidth} onChange={(videoWidth) => set({ videoWidth })} />
+            <span className="pb-1.5 text-muted-foreground">×</span>
+            <NumberField label="Video height" value={s.videoHeight} limits={LIMITS.videoHeight} onChange={(videoHeight) => set({ videoHeight })} />
+          </div>
+          <p className="text-xs text-balance text-muted-foreground">{changed ? `Will be made as ${made.width}×${made.height}, the closest size that plays everywhere.` : 'Any size from 240 to 3840, up to as many pixels as 4K.'}</p>
+        </>
+      )}
+    </div>
+  )
+}
+
+export const RateField = ({ s, set }: Part) => (
+  <Choice
+    label="Frame rate" value={String(s.fps) as '60' | '30'} onChange={(v) => set({ fps: v === '60' ? 60 : 30 })}
+    options={[{ value: '60', label: '60 fps' }, { value: '30', label: '30 fps' }]}
+  />
+)
+
+export const CleanField = ({ s, set }: Part) => (
+  <div className="space-y-2.5">
+    <label className="flex items-center justify-between gap-3 text-sm font-medium">
+      Hide cookie banners and chat <Switch checked={s.clean} onCheckedChange={(clean) => set({ clean })} aria-label="Hide cookie banners and chat" />
+    </label>
+    <p className="text-xs text-balance text-muted-foreground">Turn this off if something you wanted is missing.</p>
+  </div>
+)
 
 export function OutputPanel(p: {
   s: Settings
@@ -58,8 +106,6 @@ export function OutputPanel(p: {
     // A phone layout in a wide video would only show a sliver of the page.
     if (v !== 'custom') set({ screen: SCREENS[v], ...(v === 'phone' && wide ? { format: '9x16' as const } : {}) })
   }
-  const made = videoSize(s.videoWidth, s.videoHeight)
-  const changed = made.width !== s.videoWidth || made.height !== s.videoHeight
   return (
     <div className="space-y-6">
       <div className="space-y-4">
@@ -118,32 +164,9 @@ export function OutputPanel(p: {
         />
         {screen === 'custom' && <NumberField label="Screen width (px)" value={s.screen} limits={LIMITS.screen} onChange={(v) => set({ screen: v })} />}
       </div>
-      <div className="space-y-3">
-        <Choice
-          label="Format" value={s.format} onChange={(format) => set({ format })}
-          options={[...(Object.keys(FORMATS) as FormatId[]).map((id) => ({ value: id as Settings['format'], label: FORMATS[id].label })), { value: 'custom', label: 'Custom size' }]}
-        />
-        {s.format === 'custom' && (
-          <>
-            <div className="flex items-end gap-2">
-              <NumberField label="Video width" value={s.videoWidth} limits={LIMITS.videoWidth} onChange={(videoWidth) => set({ videoWidth })} />
-              <span className="pb-1.5 text-muted-foreground">×</span>
-              <NumberField label="Video height" value={s.videoHeight} limits={LIMITS.videoHeight} onChange={(videoHeight) => set({ videoHeight })} />
-            </div>
-            <p className="text-xs text-balance text-muted-foreground">{changed ? `Will be made as ${made.width}×${made.height}, the closest size that plays everywhere.` : 'Any size from 240 to 3840, up to as many pixels as 4K.'}</p>
-          </>
-        )}
-      </div>
-      <Choice
-        label="Frame rate" value={String(s.fps) as '60' | '30'} onChange={(v) => set({ fps: v === '60' ? 60 : 30 })}
-        options={[{ value: '60', label: '60 fps' }, { value: '30', label: '30 fps' }]}
-      />
-      <div className="space-y-2.5">
-        <label className="flex items-center justify-between gap-3 text-sm font-medium">
-          Hide cookie banners and chat <Switch checked={s.clean} onCheckedChange={(clean) => set({ clean })} aria-label="Hide cookie banners and chat" />
-        </label>
-        <p className="text-xs text-balance text-muted-foreground">Turn this off if something you wanted is missing.</p>
-      </div>
+      <FormatField s={s} set={set} />
+      <RateField s={s} set={set} />
+      <CleanField s={s} set={set} />
       <Button type="button" variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => { setOwnScreen(false); p.onReset() }}><RotateCcw /> Reset to defaults</Button>
     </div>
   )
