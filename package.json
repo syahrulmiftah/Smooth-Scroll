@@ -1,7 +1,7 @@
 {
   "name": "website-scroll-video",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Turn any public web page into a smooth scrolling MP4, on your own Windows PC.",
   "license": "MIT",
   "type": "module",
@@ -34,6 +34,8 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.16",
@@ -49,6 +51,7 @@
     "check": "tsc -p .",
     "test": "vitest run",
     "setup": "node scripts/setup.mjs",
-    "package": "node scripts/package.mjs"
+    "desktop": "node scripts/desktop.mjs && electron desktop-build",
+    "installer": "node scripts/desktop.mjs --installer"
   }
 }
