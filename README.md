@@ -6,24 +6,19 @@ frame by frame, and saved as a file.
 
 **Windows only** for now (built and tested on Windows 11).
 
-## Start
+## Download
 
-You need [Node.js](https://nodejs.org) 22.12 or newer. Download this project, open
-a terminal in its folder, and run:
+**[Download for Windows](https://github.com/syahrulmiftah/Smooth-Scroll/releases/latest/download/Website-Scroll-Video-Windows.zip)** (40 MB)
 
-```powershell
-npm install
-```
+1. Right-click the ZIP and choose **Extract All**.
+2. Open the new folder and double-click **Start**.
+3. The first time, wait while it downloads Chrome and ffmpeg (about 160 MB).
 
-```powershell
-npm start
-```
+The app then opens in your browser. Keep the small window open while you use it,
+and close it to stop. To remove the app, delete its folder.
 
-Then open http://127.0.0.1:4317. Press Ctrl+C in the terminal to stop. After the
-first time, `npm start` is all you need.
-
-The install downloads ffmpeg, and the first start downloads headless Chrome
-(about 290 MB unpacked). Both stay inside the project folder.
+Windows may say “Windows protected your PC”, because the app isn’t signed. Choose
+**More info**, then **Run anyway**.
 
 ## Use
 
@@ -68,6 +63,27 @@ npm test
 The tests include reading the scroll position and animation time back out of
 every frame of finished videos. The interface tests use the built version, so
 run `npm run build` after changing anything in `src/`.
+
+## Run from the code
+
+You need [Node.js](https://nodejs.org) 22.12 or newer. Download this project, open
+a terminal in its folder, and run:
+
+```powershell
+npm install
+```
+
+```powershell
+npm start
+```
+
+Then open http://127.0.0.1:4317. Press Ctrl+C in the terminal to stop. After the
+first time, `npm start` is all you need.
+
+The install downloads ffmpeg, and the first start downloads headless Chrome
+(about 290 MB unpacked). Both stay inside the project folder.
+
+To build the ZIP yourself, run `npm run package`. It ends up in `release/`.
 
 ## Safety
 

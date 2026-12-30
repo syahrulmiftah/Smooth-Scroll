@@ -11,4 +11,5 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Is the app already running? Try http://127.0.0.1:${port}` : e)
   process.exit(1)
 })
-for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => { closeAll(); setTimeout(() => process.exit(0), 1200) })
+// SIGHUP is what Windows sends when the window is closed.
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => { closeAll(); setTimeout(() => process.exit(0), 1200) })
