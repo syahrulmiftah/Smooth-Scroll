@@ -13,6 +13,8 @@ describe('choosing where the video stops', () => {
   })
 
   it('loads a page and plays it smoothly', async () => {
+    // A pause would count as a picture that doesn't change.
+    await ui.click('No pauses')
     await ui.load('semantic')
     await ui.page.waitForFunction(() => +document.querySelector('[aria-label^=Playhead]')!.getAttribute('aria-valuenow')! > 1.3, { polling: 50 })
     const shown = await ui.page.evaluate(() => new Promise<number>((ok) => {
@@ -29,7 +31,7 @@ describe('choosing where the video stops', () => {
 
   it('stops at each section, and lets you take the stops over', async () => {
     await ui.click('Each section')
-    await ui.until(/Pauses\s*4/)
+    await ui.until('s, 4 pauses')
     const pin = (await ui.page.$('[data-pin="-2"]'))!
     const b = (await pin.boundingBox())!
     await ui.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
@@ -42,8 +44,8 @@ describe('choosing where the video stops', () => {
     expect(mine[0]).toBe(696)
     expect(mine[1]).toBeGreaterThan(1260)
     // The playhead went along to the stop that was moved.
-    const label = await ui.page.$$eval('ol li', (l) => l[1].textContent!)
-    expect(await ui.playhead()).toBeCloseTo(+label.match(/at ([\d.]+) s/)![1], 0)
+    const when = await ui.page.$eval('ol li:nth-child(2) button', (b) => (b as HTMLButtonElement).title)
+    expect(await ui.playhead()).toBeCloseTo(+when.match(/at ([\d.]+) s/)![1], 0)
   }, 20000)
 
   it('moves a stop with the keyboard and by dragging the page', async () => {

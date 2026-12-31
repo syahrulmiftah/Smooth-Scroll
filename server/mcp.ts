@@ -6,14 +6,14 @@ import path from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import { bulkSettings, MAX_BULK } from '../shared/bulk'
+import { MAX_QUEUE, settingsFor } from '../shared/queue'
 import {
   DEFAULTS, FORMATS, LIMITS, MAX_OWN_STOPS, pageEndFor, sectionStops, shapeOf, viewOf, type FormatId, type Settings,
 } from '../shared/timeline'
 import { version } from '../package.json'
 import { cleanUrl } from './app'
-import { bulks, startBulk, type Bulk } from './bulk'
 import { ffmpeg } from './encode'
+import { queues, startQueue, type Queue } from './queue'
 import { scout } from './record'
 import { browsing, closeAll, explain } from './sessions'
 import { getTools, setup } from './tools'
@@ -52,29 +52,30 @@ async function tools() {
   }
 }
 
-function report(b: Bulk) {
+function report(b: Queue) {
   const s = b.state()
   const done = s.items.filter((i) => i.state.status === 'done').length
   const lines = s.items.map((i, n) => {
     const at = i.state.status
-    const what = at === 'done' ? `done, ${i.duration?.toFixed(1)} s: ${path.join(s.folder, i.name!)}`
-      : at === 'error' ? `failed: ${i.state.error}` : at === 'recording' ? `recording, ${Math.floor(i.state.progress * 100)}%` : at
-    return `${n + 1}. ${i.url} at ${i.screen} px, ${i.width}x${i.height}: ${what}`
+    const what = at === 'done' ? `done, ${i.duration?.toFixed(1)} s: ${path.join(s.folder, i.batch!, `${i.name}.mp4`)}${i.shots ? ` (${i.shots} sections: ${path.join(s.folder, i.batch!, i.name!)})` : ''}`
+      : at === 'error' ? `failed: ${i.state.error}` : at === 'recording' ? `recording, ${Math.floor(i.state.progress * 100)}%` : at === 'waiting' && !s.running ? 'stopped' : at
+    return `${n + 1}. ${i.url} at ${i.settings.screen} px, ${i.width}x${i.height}: ${what}`
   })
   const head = s.running
-    ? `Still working: ${done} of ${s.items.length} done${s.secondsLeft === undefined ? '' : `, about ${Math.ceil(s.secondsLeft)} seconds left`}. Call recording_status with id "${s.id}" to wait for the rest.`
+    ? `Still working: ${done} of ${s.items.length} done${s.secondsLeft === undefined ? '' : `, about ${Math.ceil(s.secondsLeft)} seconds left`}. Call recording_status with id "${b.id}" to wait for the rest.`
     : `Finished: ${done} of ${s.items.length} videos were made.`
   const out = text([head, ...lines].join('\n'))
   return !s.running && !done ? { ...out, isError: true } : out
 }
 
-const follow = (b: Bulk, seconds: number, ctx: ServerContext) => {
+const follow = (b: Queue, seconds: number, ctx: ServerContext) => {
   const tell = progress(ctx)
   return b.wait(seconds * 1000, () => {
     const s = b.state()
-    const over = s.items.filter((i) => ['done', 'error', 'cancelled'].includes(i.state.status)).length
-    const now = s.items[s.at]
-    tell(over + (now?.state.progress ?? 0), s.items.length, now ? `Video ${s.at + 1} of ${s.items.length}: ${now.state.status}` : 'Waiting')
+    const over = s.items.filter((i) => ['done', 'error'].includes(i.state.status)).length
+    const at = s.items.findIndex((i) => i.id === s.at)
+    const now = s.items[at]
+    tell(over + (now?.state.progress ?? 0), s.items.length, now ? `Video ${at + 1} of ${s.items.length}: ${now.state.status}` : 'Waiting')
   })
 }
 
@@ -85,23 +86,25 @@ function create() {
 
   server.registerTool('record_websites', {
     title: 'Record websites',
-    description: `Makes one scrolling MP4 for every link at every screen width, and saves them in the user's Videos folder. Returns after ${PATIENCE} seconds at the latest; if work is left, call recording_status until it is finished. Pages behind a login or a bot check can't be recorded.`,
+    description: `Makes one scrolling MP4 for every link at every screen width, and saves them in a new folder inside the user's Videos folder. Returns after ${PATIENCE} seconds at the latest; if work is left, call recording_status until it is finished. Pages behind a login or a bot check can't be recorded.`,
     inputSchema: z.object({
-      urls: z.array(z.string()).min(1).max(MAX_BULK).describe('Links to record.'),
+      urls: z.array(z.string()).min(1).max(MAX_QUEUE).describe('Links to record.'),
       screens: z.array(screen).min(1).max(20).default(['computer']).describe('How wide the page is laid out: phone (390), tablet (820), computer (1440), or any width in pixels from 320 to 1920. Every link is recorded once per screen.'),
       video_size: z.union([z.enum(['fit', ...(Object.keys(FORMATS) as FormatId[])]), z.object({ width: within('videoWidth').int(), height: within('videoHeight').int() })]).default('fit')
         .describe('fit: 1080x1920 for phones, 1080x1440 for tablets, 1920x1080 for computers. Or 1080p, 4k, 9x16, 1x1, or an exact width and height.'),
-      pauses: z.enum(['none', 'sections', 'even', 'own']).default('none').describe('sections: stop where each section begins. even: pause_count stops spread evenly. own: stop at the positions in stops.'),
+      pauses: z.enum(['none', 'sections', 'even', 'own']).default('sections').describe('sections: stop where each section begins. even: pause_count stops spread evenly. own: stop at the positions in stops.'),
       pause_seconds: within('pauseLength').default(DEFAULTS.pauseLength),
       pause_count: within('evenCount').int().default(DEFAULTS.evenCount).describe('Only for even.'),
       stops: z.array(z.number().min(0)).max(MAX_OWN_STOPS).optional().describe('Only for own, with one link and one screen: scroll positions in page pixels, as given by look_at_website for that same screen and video_size.'),
       motion: z.enum(['smooth', 'gentle', 'glide', 'steady']).default(DEFAULTS.motion).describe('smooth: eases in and out. gentle: softer. glide: starts fast and settles. steady: constant speed.'),
       curve_strength: within('strength').default(DEFAULTS.strength).describe('Percent. 0 is constant speed, 100 the standard curve, 200 much softer starts and stops.'),
       speed: within('speed').default(DEFAULTS.speed).describe('Page pixels per second.'),
-      max_seconds: within('maxClip').default(DEFAULTS.maxClip).describe('Longest scroll. Longer pages are cut there; raise the speed to fit more of the page.'),
+      max_seconds: within('maxClip').optional().describe(`Longest scroll. Longer pages are cut there; raise the speed to fit more of the page. If left out, pauses "sections" shows the whole page however long that takes, and the others use ${DEFAULTS.maxClip}.`),
       still_seconds: within('still').default(DEFAULTS.still).describe('How long the video holds still at the top, and again at the end.'),
       fps: z.union([z.literal(60), z.literal(30)]).default(DEFAULTS.fps),
       hide_banners: z.boolean().default(true).describe('Hide cookie banners and chat bubbles.'),
+      section_clips: z.boolean().default(false).describe('Also save every section as a short MP4 of its own. Needs pauses.'),
+      section_pictures: z.enum(['none', 'png', 'jpg']).default('none').describe('Also save every section as a picture. Needs pauses.'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   }, async (a, ctx) => {
@@ -109,20 +112,20 @@ function create() {
     if (bad.length) return failed(`Not a web address: ${bad.slice(0, 5).join(', ')}`)
     const urls = [...new Set(a.urls.map((u) => cleanUrl(u)!))]
     const widths = [...new Set(a.screens.map(widthOf))]
-    if (urls.length * widths.length > MAX_BULK) return failed(`That is ${urls.length * widths.length} videos. ${MAX_BULK} at a time is the most.`)
+    if (urls.length * widths.length > MAX_QUEUE) return failed(`That is ${urls.length * widths.length} videos. ${MAX_QUEUE} at a time is the most.`)
     if (a.pauses === 'own' && (urls.length > 1 || widths.length > 1 || !a.stops?.length)) return failed('Own stops need exactly one link, one screen and at least one position in stops.')
     const problem = await tools()
     if (problem) return problem
     const own = typeof a.video_size === 'object'
     const s: Settings = {
-      motion: a.motion, strength: a.curve_strength, speed: a.speed, still: a.still_seconds, maxClip: a.max_seconds,
-      pauseMode: a.pauses, evenCount: a.pause_count, pauseLength: a.pause_seconds, fps: a.fps, clean: a.hide_banners, screen: widths[0],
+      motion: a.motion, strength: a.curve_strength, speed: a.speed, still: a.still_seconds, maxClip: a.max_seconds ?? DEFAULTS.maxClip, wholePage: a.max_seconds === undefined,
+      pauseMode: a.pauses, evenCount: a.pause_count, pauseLength: a.pause_seconds, fps: a.fps, clean: a.hide_banners, clips: a.section_clips, pictures: a.section_pictures, screen: widths[0],
       format: typeof a.video_size === 'object' ? 'custom' : a.video_size === 'fit' ? DEFAULTS.format : a.video_size,
       videoWidth: typeof a.video_size === 'object' ? a.video_size.width : DEFAULTS.videoWidth,
       videoHeight: typeof a.video_size === 'object' ? a.video_size.height : DEFAULTS.videoHeight,
     }
-    const b = startBulk(urls.flatMap((url) => widths.map((w) => ({
-      url, own: a.stops, settings: { ...bulkSettings(s, w, !own && a.video_size === 'fit'), pauseMode: a.pauses },
+    const b = startQueue(urls.flatMap((url) => widths.map((w) => ({
+      url, own: a.stops, settings: { ...settingsFor(s, w, !own && a.video_size === 'fit'), pauseMode: a.pauses },
     }))))
     await follow(b, PATIENCE, ctx)
     return report(b)
@@ -137,7 +140,7 @@ function create() {
     }),
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async ({ id, wait_seconds }, ctx) => {
-    const b = bulks.get(id)
+    const b = queues.get(id)
     if (!b) return failed('There are no recordings with that id. Finished videos are still in their folder.')
     await follow(b, wait_seconds, ctx)
     return report(b)
@@ -149,9 +152,9 @@ function create() {
     inputSchema: z.object({ id: z.string() }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, async ({ id }) => {
-    const b = bulks.get(id)
+    const b = queues.get(id)
     if (!b) return failed('There are no recordings with that id.')
-    b.cancel()
+    b.stop()
     await b.wait(10_000)
     return report(b)
   })
@@ -180,7 +183,7 @@ function create() {
       const size = typeof a.video_size === 'object'
         ? { format: 'custom' as const, videoWidth: a.video_size.width, videoHeight: a.video_size.height }
         : a.video_size === 'fit' ? {} : { format: a.video_size }
-      const s = bulkSettings({ ...DEFAULTS, clean: a.hide_banners, ...size }, widthOf(a.screen), a.video_size === 'fit')
+      const s = settingsFor({ ...DEFAULTS, clean: a.hide_banners, ...size }, widthOf(a.screen), a.video_size === 'fit')
       const key = shapeOf(s).view
       const view = viewOf(key)!
       // Long pages take too long to photograph bit by bit. Then the quick picture has to do.
@@ -209,7 +212,7 @@ function create() {
       return {
         content: [{
           type: 'text' as const,
-          text: `"${page.title}"\nThe page is ${view.width} px wide and ${page.height} px high. The video shows ${view.height} px of it at a time, so scroll positions go from 0 to ${end}.\nStops that pauses "sections" would use, if the video is long enough: ${stops.join(', ') || 'none'}\nSections:\n${lines.join('\n') || 'none found'}\nThe pictures show the page from top to bottom.${late.signal.aborted ? ' The page is long, so they were taken quickly: parts that appear while scrolling may look empty.' : ''}`,
+          text: `"${page.title}"\nThe page is ${view.width} px wide and ${page.height} px high. The video shows ${view.height} px of it at a time, so scroll positions go from 0 to ${end}.\nStops that pauses "sections" would use: ${stops.join(', ') || 'none'}\nSections:\n${lines.join('\n') || 'none found'}\nThe pictures show the page from top to bottom.${late.signal.aborted ? ' The page is long, so they were taken quickly: parts that appear while scrolling may look empty.' : ''}`,
         }, ...images],
       }
     } catch (e) {

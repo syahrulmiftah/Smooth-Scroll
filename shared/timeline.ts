@@ -87,6 +87,8 @@ export interface Settings {
   still: number
   /** Longest clip in seconds, not counting the still moments. */
   maxClip: number
+  /** With a pause on each section: long pages get a longer video, so that no section is left out. */
+  wholePage: boolean
   pauseMode: PauseMode
   evenCount: number
   pauseLength: number
@@ -99,6 +101,10 @@ export interface Settings {
   videoHeight: number
   /** Hide cookie banners and chat bubbles. */
   clean: boolean
+  /** Also save each section as a short clip of its own. */
+  clips: boolean
+  /** Also save each section as a picture. */
+  pictures: 'none' | 'png' | 'jpg'
 }
 
 export const DEFAULTS: Settings = {
@@ -107,7 +113,8 @@ export const DEFAULTS: Settings = {
   speed: 700,
   still: 1,
   maxClip: 20,
-  pauseMode: 'none',
+  wholePage: true,
+  pauseMode: 'sections',
   evenCount: 3,
   pauseLength: 0.8,
   format: '1080p',
@@ -116,6 +123,8 @@ export const DEFAULTS: Settings = {
   videoWidth: 1080,
   videoHeight: 1350,
   clean: true,
+  clips: false,
+  pictures: 'none',
 }
 
 export const LIMITS = {
@@ -201,6 +210,9 @@ export interface Timeline {
 }
 
 type TimingSettings = Pick<Settings, 'motion' | 'strength' | 'speed' | 'still' | 'maxClip' | 'pauseLength'>
+
+/** The longest clip doesn't count while every section has to be shown. */
+export const showsAll = (s: Pick<Settings, 'pauseMode' | 'wholePage'>) => s.pauseMode === 'sections' && s.wholePage
 
 export const pageEndFor = (pageHeight: number, viewHeight: number) => Math.max(0, pageHeight - viewHeight)
 
@@ -296,6 +308,8 @@ export interface Section {
 
 /** Stops closer together than this would look like a stutter. */
 export const MIN_SECTION_GAP = 280
+/** A row of logos or numbers. The section right below it matters more. */
+const STRIP = 200
 
 /**
  * Which section stops to use, and where the clip should end.
@@ -311,10 +325,15 @@ export function sectionStops(
   const cut = end < pageEnd
   const stops: number[] = []
   let previous = 0
+  let strip = false
   for (const sec of [...sections].sort((a, b) => a.stop - b.stop)) {
     const y = Math.round(sec.stop)
     if (sec.footer) continue
     if (y >= end) break
+    if (strip && sec.height >= STRIP && y - previous < MIN_SECTION_GAP) {
+      stops.pop()
+      previous = stops.at(-1) ?? 0
+    }
     if (y - previous < MIN_SECTION_GAP) continue
     if (end - y < MIN_SECTION_GAP) {
       // Cut pages finish neatly on the section instead of just past its heading.
@@ -324,6 +343,7 @@ export function sectionStops(
     }
     stops.push(y)
     previous = y
+    strip = sec.height < STRIP
   }
   return { stops }
 }
@@ -339,10 +359,45 @@ export function timelineFor(
   const viewHeight = viewOf(shapeOf(s).view)!.height
   const pageEnd = pageEndFor(page.height, viewHeight)
   if (s.pauseMode === 'sections') {
-    const { stops, endAt } = sectionStops(page.sections, viewHeight, pageEnd, s)
-    return buildTimeline(s, pageEnd, stops, endAt)
+    const timing = showsAll(s) ? { ...s, maxClip: Infinity } : s
+    const { stops, endAt } = sectionStops(page.sections, viewHeight, pageEnd, timing)
+    return buildTimeline(timing, pageEnd, stops, endAt)
   }
   if (s.pauseMode === 'even') return buildTimeline(s, pageEnd, evenStops(s.evenCount, scrollEnd(pageEnd, s)))
   if (s.pauseMode === 'own') return buildTimeline(s, pageEnd, own.map(Math.round))
   return buildTimeline(s, pageEnd, [])
+}
+
+/* ------------------------------------------------------------------- shots */
+
+/** The part of the video that belongs to one section, in frames. The picture of it is the last frame. */
+export interface Shot {
+  label: string
+  from: number
+  /** Not included. */
+  to: number
+}
+
+/** A long way to a section would make a long clip. It starts this many seconds before the section at most. */
+const LONGEST_APPROACH = 3
+
+/** One for every place the video rests: the top, each pause and the end. Without pauses there are none. */
+export function shotsOf(tl: Timeline, fps: number, sections: Section[]): Shot[] {
+  if (!tl.stops.length) return []
+  const at = (t: number) => Math.round(t * fps)
+  const label = (y: number) =>
+    (sections.find((x) => Math.abs(Math.round(x.stop) - y) <= 1) ?? sections.filter((x) => x.top <= y + 300).at(-1))?.label ?? ''
+  const shots: Shot[] = []
+  const top = tl.segments.find((g) => g.from === 0 && g.kind === 'hold')
+  shots.push({ label: label(0), from: 0, to: top ? at(top.end) : 1 })
+  for (const [i, g] of tl.segments.entries()) {
+    if (g.kind !== 'move') continue
+    const rest = tl.segments[i + 1]
+    const end = !rest || g.stop < 0
+    shots.push({
+      label: end && tl.end >= tl.pageEnd - 1 ? sections.at(-1)?.label ?? '' : label(g.to),
+      from: Math.max(at(g.start), at(g.end - LONGEST_APPROACH)), to: at((rest ?? g).end),
+    })
+  }
+  return shots
 }

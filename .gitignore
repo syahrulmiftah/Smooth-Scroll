@@ -6,6 +6,7 @@ desktop-build/
 .work/
 *.log
 .tmp/
+queue.json
 
 # Secrets
 .env

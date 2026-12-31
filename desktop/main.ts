@@ -3,13 +3,17 @@
 import {
   BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, session, shell, utilityProcess, type UtilityProcess,
 } from 'electron'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
 const TITLE = 'Website Scroll Video'
 const folder = process.env.SCROLL_SAVE || path.join(app.getPath('videos'), 'Website Scroll Videos')
 if (process.env.SCROLL_PROFILE) app.setPath('userData', process.env.SCROLL_PROFILE)
+
+// Until the page says which language was chosen, it's the one of Windows.
+let indonesian = false
+const say = (en: string, id: string) => (indonesian ? id : en)
 
 let win: BrowserWindow | null = null
 let server: UtilityProcess | null = null
@@ -34,14 +38,14 @@ async function startServer() {
   server.on('exit', () => {
     server = null
     if (leaving) return void app.exit()
-    dialog.showErrorBox(TITLE, 'The recorder stopped unexpectedly. Please open the app again.')
+    dialog.showErrorBox(TITLE, say('The recorder stopped unexpectedly. Please open the app again.', 'Perekam berhenti tiba-tiba. Silakan buka lagi aplikasinya.'))
     app.exit(1)
   })
   for (const end = Date.now() + 30000; Date.now() < end;) {
     if (await fetch(`${origin}/api/setup`).then((r) => r.ok, () => false)) return
     await new Promise((r) => setTimeout(r, 80))
   }
-  throw new Error('The recorder didn’t start.')
+  throw new Error(say('The recorder didn’t start.', 'Perekam tidak bisa dimulai.'))
 }
 
 /** "name.mp4", or "name (2).mp4" if that is taken. */
@@ -78,25 +82,26 @@ function saveDownloads() {
     item.once('done', (_e2, state) => {
       if (state !== 'completed') return tell(name, `The file couldn’t be saved in ${folder}. Is the disk full?`)
       tell(name)
-      if (name.endsWith('.mp4')) notify('Your video is ready', name)
     })
   })
 }
 
-/** Only files the app saved itself can be opened from the page. */
+/** Only what is inside the folder with videos can be opened from the page. */
 const mine = (name: unknown) => {
-  const file = path.join(folder, path.basename(String(name)))
-  return /\.(mp4|png)$/.test(file) && existsSync(file) ? file : null
+  const file = path.resolve(folder, String(name))
+  return file.startsWith(folder + path.sep) && existsSync(file) ? file : null
 }
+const mineToOpen = (name: unknown) => { const f = mine(name); return f && /\.(mp4|png|jpg)$/.test(f) ? f : null }
 
 function openWindow() {
   win = new BrowserWindow({
-    title: TITLE, width: 1400, height: 960, minWidth: 760, minHeight: 560, show: false, autoHideMenuBar: true,
+    title: TITLE, width: 1280, height: 720, minWidth: 900, minHeight: 500, show: false, autoHideMenuBar: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff', icon: path.join(__dirname, 'icon.png'),
     // Progress has to keep coming while the window is minimised.
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   })
-  win.once('ready-to-show', () => win?.show())
+  // Made to fill a laptop's screen.
+  win.once('ready-to-show', () => { win?.maximize(); win?.show() })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => { if (!e.url.startsWith(origin + '/')) e.preventDefault() })
   win.webContents.on('context-menu', (_e, p) => {
@@ -110,15 +115,16 @@ function openWindow() {
     if (asking) return
     asking = true
     void dialog.showMessageBox(win!, {
-      type: 'question', title: TITLE, message: 'A video is still being made.', detail: 'If you close the app now, unfinished videos are lost.',
-      buttons: ['Keep recording', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true,
+      type: 'question', title: TITLE, message: say('A video is still being made.', 'Masih ada video yang sedang dibuat.'),
+      detail: say('If you close the app now, it stays in the queue and starts from the beginning next time.', 'Kalau aplikasi ditutup sekarang, video itu tetap ada di antrean dan dimulai dari awal lain kali.'),
+      buttons: [say('Keep recording', 'Lanjutkan merekam'), say('Close anyway', 'Tetap tutup')], defaultId: 0, cancelId: 0, noLink: true,
     }).then(({ response }) => {
       asking = false
       if (response === 1) win?.destroy()
     })
   })
   win.on('closed', () => { win = null })
-  void win.loadURL(origin)
+  void win.loadURL(`${origin}/?lang=${indonesian ? 'id' : 'en'}`)
 }
 
 if (!app.requestSingleInstanceLock()) app.exit()
@@ -133,8 +139,14 @@ else {
     recording = typeof progress === 'number'
     win?.setProgressBar(typeof progress === 'number' ? Math.min(1, Math.max(0.01, progress)) : -1)
   })
-  ipcMain.on('open', (_e, name) => { const f = mine(name); if (f) void shell.openPath(f) })
-  ipcMain.on('folder', () => { if (existsSync(folder)) void shell.openPath(folder) })
+  ipcMain.on('language', (_e, lang) => { indonesian = lang === 'id' })
+  ipcMain.on('open', (_e, name) => { const f = mineToOpen(name); if (f) void shell.openPath(f) })
+  ipcMain.on('folder', (_e, name) => {
+    // A folder that was deleted meanwhile: then the one around it.
+    const f = name === undefined ? null : mine(name)
+    const open = f && statSync(f).isDirectory() ? f : folder
+    if (existsSync(open)) void shell.openPath(open)
+  })
   ipcMain.on('notify', (_e, title, text) => notify(String(title).slice(0, 100), String(text).slice(0, 200)))
   ipcMain.on('show', (_e, name) => { const f = mine(name); if (f) shell.showItemInFolder(f) })
   app.on('window-all-closed', () => app.quit())
@@ -148,6 +160,7 @@ else {
     setTimeout(() => server?.kill(), 5000)
   })
   app.whenReady().then(async () => {
+    indonesian = (app.getPreferredSystemLanguages()[0] ?? '').startsWith('id')
     saveDownloads()
     await startServer()
     openWindow()

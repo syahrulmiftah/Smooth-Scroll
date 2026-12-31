@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Built like a Framer template</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 18px/1.5 sans-serif; background: #fff; color: #111 }
+  h1, h2 { font-size: 64px; line-height: 1.1 }
+  nav { position: fixed; inset: 0 0 auto; height: 80px; background: #fff; z-index: 5; padding: 24px }
+  .col { display: flex; flex-direction: column; position: relative }
+  .page > * > * { position: relative; background: #fff; width: 100% }
+  .hero { position: sticky !important; top: 0; height: 100vh; background: #234 !important; color: #fff; padding-top: 30vh }
+  .hero svg { width: 100%; height: 200px; overflow: visible }
+  .scene { height: 300vh }
+  .stage { position: sticky; top: 0; height: 100vh; overflow: hidden }
+  .photo { position: absolute; inset: 0; background: linear-gradient(#135, #357); clip-path: inset(var(--in, 45%)) }
+  .stage h2 { position: absolute; left: 80px; top: 30vh; color: #fff }
+  .late { height: calc(90vh + 900px); padding: 90vh 80px 0 }
+  .plain { height: 900px; padding: 120px 80px; position: relative; background: #fff }
+  footer { position: sticky !important; bottom: 0; z-index: -1; height: 620px; background: #111 !important; color: #fff; padding: 120px 80px }
+</style>
+<div id="main"><div class="col page">
+  <nav>Studio</nav>
+  <div style="display: contents">
+    <!-- A hero that stays behind while the next section slides over it. Its title scales to fit. -->
+    <div class="col">
+      <header class="hero" data-s data-sticky><svg viewBox="0 0 700 100"><foreignObject width="100%" height="100%"><h1 data-h><style>@keyframes in { from { opacity: 0 } }</style>Studio</h1></foreignObject></svg></header>
+      <section class="plain" data-s><h2 data-h>We make things</h2><p>For people who like things.</p></section>
+    </div>
+    <!-- White text that only shows once the photo behind it has grown. -->
+    <section class="scene" data-s data-scene><div class="stage"><div class="photo"></div><h2 data-h>Grown up</h2></div></section>
+    <!-- More empty space than fits on the screen. -->
+    <div class="late" data-s><h2 data-h>Worth the wait</h2><p>Finally.</p></div>
+    <div class="plain" data-s><h2 data-h>One more</h2><p>Almost there.</p></div>
+  </div>
+  <!-- Comes out from under the page at the end. -->
+  <footer data-s data-sticky><h2 data-h>Say hello</h2></footer>
+</div></div>
+<script>
+  const scene = document.querySelector('.scene')
+  const grow = () => {
+    const r = scene.getBoundingClientRect()
+    const p = Math.min(1, Math.max(0, -r.top / (r.height - innerHeight)) * 2)
+    scene.style.setProperty('--in', 45 * (1 - p) + '%')
+    window.grown = p
+  }
+  addEventListener('scroll', grow)
+  grow()
+</script>

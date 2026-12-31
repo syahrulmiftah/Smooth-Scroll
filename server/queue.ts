@@ -1,0 +1,245 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { JobState } from '../shared/api'
+import type { QueueItem, QueueState } from '../shared/queue'
+import { MAX_OWN_STOPS, shapeOf, shotsOf, timelineFor, type Section, type Settings } from '../shared/timeline'
+import { LostFrame, PageError } from './chrome'
+import { cut } from './encode'
+import { renderVideo, scout } from './record'
+import { batchName, keep, saveFolder, shotName, videoName } from './save'
+import { explain, rendering, TMP } from './sessions'
+
+/** What is known about a page that was opened before, so it doesn't have to be measured again. */
+export interface Measured { height: number; sections: Section[]; at: number }
+export interface Order { url: string; settings: Settings; own?: number[]; page?: Measured }
+type Item = QueueItem & { page?: Measured }
+
+/** After this long, the page may have changed. */
+const FRESH = 3600_000
+const WAITING: JobState = { status: 'waiting', progress: 0 }
+
+/** Videos to be made, one after the other. One that fails doesn't stop the rest. */
+export class Queue {
+  readonly id = randomUUID()
+  items: Item[] = []
+  live?: Buffer
+  running = false
+  private at: Item | null = null
+  private batch = ''
+  private stopping = new AbortController()
+  /** Stops only the video that is being made. */
+  private skipping = new AbortController()
+  private took: number[] = []
+  private began = 0
+  /** Lets waiting callers know that something changed. */
+  private listeners = new Set<() => void>()
+  private file = ''
+  private get dir() { return path.join(TMP, 'queue', this.id) }
+
+  /** From here on the queue is kept in this file, and what was in it comes back. */
+  open(file: string) {
+    this.file = file
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8')) as Item[]
+      // A video that was being made when the app closed starts again.
+      this.items = saved.filter((i) => i.id && i.url && i.settings)
+        .map((i) => (i.state.status === 'done' || i.state.status === 'error' ? i : { ...i, state: { ...WAITING } }))
+    } catch {
+      // The first time there is none.
+    }
+  }
+  private save() {
+    if (!this.file) return
+    try {
+      writeFileSync(`${this.file}.new`, JSON.stringify(this.items))
+      renameSync(`${this.file}.new`, this.file)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  private tell() { for (const l of this.listeners) l() }
+  private set(item: Item, state: JobState) {
+    item.state = state
+    this.tell()
+  }
+
+  /** With `instead`, the first one takes the place of that video, unless it's already being made. */
+  add(orders: Order[], instead = '') {
+    const added = orders.map((o): Item => {
+      const { width, height } = shapeOf(o.settings)
+      const own = (o.own ?? []).slice(0, MAX_OWN_STOPS)
+      return {
+        id: randomUUID(), url: o.url, settings: o.settings, own, width, height, state: { ...WAITING }, page: o.page,
+        duration: o.page && timelineFor(o.settings, o.page, own).duration,
+      }
+    })
+    const old = this.items.findIndex((i) => i.id === instead && i !== this.at && i.state.status !== 'done')
+    if (old >= 0) this.items.splice(old, 1, ...added)
+    else this.items.push(...added)
+    this.save()
+    return added
+  }
+
+  /** Takes a video out. If it's being made, it stops and the next one begins. */
+  remove(id: string) {
+    const item = this.items.find((i) => i.id === id)
+    if (!item) return
+    this.items = this.items.filter((i) => i !== item)
+    if (item === this.at) this.skipping.abort()
+    this.save()
+    this.tell()
+  }
+  /** Files that were made stay where they are. */
+  clear(what: 'done' | 'all') {
+    this.items = this.items.filter((i) => i === this.at || (what === 'done' && i.state.status !== 'done'))
+    this.save()
+    this.tell()
+  }
+
+  /** Makes everything that is waiting, also what is added meanwhile. */
+  start(again = false) {
+    if (again) for (const i of this.items) if (i.state.status === 'error') i.state = { ...WAITING }
+    if (this.running || !this.next()) return
+    this.running = true
+    this.batch = batchName()
+    // Going on after a stop or a failure adds to the folder it began with.
+    for (const i of this.items) if (i.state.status === 'waiting') i.batch ??= this.batch
+    this.took = []
+    void this.run()
+  }
+  /** Stops the video being made. It and the ones after it stay in the queue. */
+  stop() { this.stopping.abort() }
+
+  private next() { return this.items.find((i) => i.state.status === 'waiting') }
+
+  private async run() {
+    this.stopping = new AbortController()
+    const stop = this.stopping.signal
+    for (let item; !stop.aborted && (item = this.next());) {
+      this.skipping = new AbortController()
+      const signal = AbortSignal.any([stop, this.skipping.signal])
+      this.at = item
+      try {
+        await rendering.run(async () => {
+          this.began = performance.now()
+          await this.make(item, signal).catch((e) => {
+            // Something that went wrong by accident gets a second chance.
+            if (signal.aborted || (e instanceof PageError && !(e instanceof LostFrame))) throw e
+            return this.make(item, signal)
+          })
+          item.took = (performance.now() - this.began) / 1000
+          this.took.push(item.took)
+        }, signal)
+      } catch (e) {
+        // Whatever changed about the page since it was measured, the next try finds out.
+        delete item.page
+        this.set(item, signal.aborted ? { ...WAITING } : { status: 'error', progress: 0, error: explain(e) })
+      }
+      this.at = null
+      this.live = undefined
+      this.save()
+    }
+    this.running = false
+    try { rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* Emptied at the next start. */ }
+    this.tell()
+  }
+
+  private async make(item: Item, signal: AbortSignal) {
+    const s = item.settings
+    const shape = shapeOf(s)
+    let pictures = item.state.live ?? 0
+    let shown = 0
+    const show = (jpeg?: Buffer) => {
+      if (!jpeg || performance.now() - shown < 700) return
+      shown = performance.now()
+      this.live = jpeg
+      pictures++
+    }
+    rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    const extras = path.join(this.dir, 'extras')
+    mkdirSync(this.dir, { recursive: true })
+    this.set(item, { status: 'opening', progress: 0, live: pictures })
+    let page = item.page
+    if (!page || Date.now() - page.at > FRESH) {
+      const seen = await scout(item.url, shape.view, this.dir, signal, false, (_scan, jpeg) => {
+        show(jpeg)
+        if (item.state.status === 'opening') this.set(item, { status: 'opening', progress: 0, live: pictures })
+      })
+      await seen.photo
+      page = { height: seen.height, sections: seen.sections, at: Date.now() }
+    }
+    const timeline = timelineFor(s, page, item.own)
+    item.duration = timeline.duration
+
+    // Each section on its own, out of the same recording.
+    const shots = s.clips || s.pictures !== 'none' ? shotsOf(timeline, s.fps, page.sections) : []
+    const named = shots.map((x, i) => ({ ...x, name: shotName(i, x.label) }))
+    const clips = s.clips ? named.filter((x) => x.to - x.from >= s.fps * 0.3) : []
+    const photos = new Map(s.pictures === 'none' ? [] : named.map((x) => [x.to - 1, path.join(extras, 'pictures', `${x.name}.${s.pictures}`)]))
+    if (clips.length) mkdirSync(path.join(extras, 'clips'), { recursive: true })
+    if (photos.size) mkdirSync(path.join(extras, 'pictures'), { recursive: true })
+
+    const file = path.join(this.dir, 'video.mp4')
+    let started = 0
+    await renderVideo({
+      url: item.url, format: shape, fps: s.fps, timeline, sections: page.sections, file, signal, onFrame: show,
+      cuts: [...new Set(clips.flatMap((x) => [x.from, x.to]))].sort((a, b) => a - b),
+      pictures: s.pictures === 'none' ? undefined : { at: photos, format: s.pictures },
+      onProgress: (status, done, total) => {
+        if (done === 1) started = performance.now()
+        const secondsLeft = done > 15 ? ((performance.now() - started) / (done - 1)) * (total - done) / 1000 : undefined
+        this.set(item, { status, progress: done / total, secondsLeft, frame: done, frames: total, live: pictures })
+      },
+    })
+    for (const x of clips) await cut(file, s.fps, x.from, x.to, path.join(extras, 'clips', `${x.name}.mp4`), signal)
+    signal.throwIfAborted()
+    const { size: bytes } = statSync(file)
+    item.batch ??= this.batch
+    item.name = keep(file, shots.length ? extras : null, item.batch, videoName(item.url, s))
+    item.shots = shots.length || undefined
+    this.set(item, { status: 'done', progress: 1, bytes, frames: item.state.frames })
+  }
+
+  /** Resolves when nothing is being made any more, or after `ms`. `tell` hears about every change. */
+  wait(ms: number, tell?: () => void) {
+    return new Promise<void>((ok) => {
+      const end = () => { clearTimeout(timer); this.listeners.delete(hear); ok() }
+      const hear = () => { tell?.(); if (!this.running) end() }
+      const timer = setTimeout(end, ms)
+      this.listeners.add(hear)
+      if (!this.running) end()
+    })
+  }
+
+  state(): QueueState {
+    const waiting = this.items.filter((i) => i.state.status === 'waiting' && i !== this.at).length
+    let secondsLeft: number | undefined
+    if (this.at) {
+      const each = this.took.length ? this.took.reduce((a, b) => a + b, 0) / this.took.length : undefined
+      const spent = (performance.now() - this.began) / 1000
+      const current = this.at.state.secondsLeft ?? (each === undefined ? undefined : Math.max(5, each - spent))
+      // Until one is finished, the first one stands for the rest.
+      const typical = each ?? (current === undefined ? undefined : spent + current)
+      if (current !== undefined && typical !== undefined) secondsLeft = current + waiting * typical
+    }
+    return {
+      folder: saveFolder(), running: this.running, at: this.at?.id ?? null, secondsLeft,
+      items: this.items.map(({ page: _, ...i }) => i),
+    }
+  }
+}
+
+/** The queue of the app. */
+export const queue = new Queue()
+/** Every request of an AI gets a queue of its own. */
+export const queues = new Map<string, Queue>()
+
+export function startQueue(orders: Order[]) {
+  const q = new Queue()
+  queues.set(q.id, q)
+  q.add(orders)
+  q.start()
+  return q
+}

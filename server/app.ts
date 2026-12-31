@@ -4,11 +4,12 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { createReadStream, statSync } from 'node:fs'
 import { Hono, type Context } from 'hono'
-import { DEFAULTS, FORMATS, LIMITS, viewOf, type Settings, type ViewKey } from '../shared/timeline'
-import { bulkSettings, MAX_BULK, splitLinks } from '../shared/bulk'
-import { bulks, startBulk } from './bulk'
+import { DEFAULTS, FORMATS, LIMITS, shapeOf, viewOf, type Settings, type ViewKey } from '../shared/timeline'
+import { MAX_QUEUE, settingsFor, splitLinks } from '../shared/queue'
+import { queue, type Order } from './queue'
 import { ROOT } from './chrome'
-import { Job, jobs, openPage, pages } from './sessions'
+import { saveFolder } from './save'
+import { openPage, pages } from './sessions'
 import { getTools, setup } from './tools'
 
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/
@@ -30,6 +31,9 @@ export function cleanSettings(raw: unknown): Settings {
     evenCount: Math.round(num('evenCount')), pauseLength: num('pauseLength'),
     screen: Math.round(num('screen')), videoWidth: Math.round(num('videoWidth')), videoHeight: Math.round(num('videoHeight')),
     clean: typeof r.clean === 'boolean' ? r.clean : DEFAULTS.clean,
+    wholePage: typeof r.wholePage === 'boolean' ? r.wholePage : DEFAULTS.wholePage,
+    clips: typeof r.clips === 'boolean' ? r.clips : DEFAULTS.clips,
+    pictures: pick(r.pictures, ['none', 'png', 'jpg'] as const, DEFAULTS.pictures),
   }
 }
 
@@ -88,8 +92,7 @@ app.post('/api/pages', async (c) => {
   if (!url) return c.json({ error: 'That doesn’t look like a web address. Try something like example.com.' }, 400)
   if (!isView(body.view)) return c.json({ error: 'Unknown format.' }, 400)
   // One page at a time: the previous one makes room.
-  const busy = new Set([...jobs.values()].filter((j) => !j.finished).map((j) => j.pageId))
-  for (const [id, p] of pages) if (!busy.has(id)) { p.close(); pages.delete(id) }
+  for (const [id, p] of pages) { p.close(); pages.delete(id) }
   return c.json(openPage(url, body.view).state())
 })
 
@@ -121,34 +124,6 @@ app.get('/api/pages/:id/:view/:file', async (c) => {
   return c.json({ error: 'Not found' }, 404)
 })
 
-app.post('/api/renders', async (c) => {
-  const body = await readJson(c)
-  const p = pages.get(String(body.pageId))
-  if (!p) return c.json({ error: 'This page isn’t loaded any more. Press Load again.' }, 404)
-  const own = Array.isArray(body.own) ? body.own.map(Number).filter(Number.isFinite) : []
-  const job = new Job(p, cleanSettings(body.settings), own)
-  jobs.set(job.id, job)
-  return c.json({ id: job.id, ...job.state })
-})
-
-app.get('/api/renders/:id', (c) => {
-  const j = jobs.get(c.req.param('id'))
-  return j ? c.json({ id: j.id, ...j.state }) : c.json({ error: 'That video was deleted. Make it again.' }, 404)
-})
-
-app.get('/api/renders/:id/live.jpg', (c) => picture(c, jobs.get(c.req.param('id'))?.live))
-
-app.delete('/api/renders/:id', (c) => {
-  jobs.get(c.req.param('id'))?.stop.abort()
-  return c.json({ ok: true })
-})
-
-app.get('/api/renders/:id/file', (c) => {
-  const j = jobs.get(c.req.param('id'))
-  if (j?.state.status !== 'done') return c.json({ error: 'That video was deleted. Make it again.' }, 404)
-  return send(c, j.file, 'video/mp4', j.name)
-})
-
 /** How an AI app starts server/mcp.ts. The installed app runs it with its own program file. */
 app.get('/api/ai', (c) => {
   const bundled = path.join(ROOT, 'server/mcp.mjs')
@@ -157,41 +132,57 @@ app.get('/api/ai', (c) => {
     : { command: process.execPath, args: [path.join(ROOT, 'node_modules/tsx/dist/cli.mjs'), path.join(ROOT, 'server/mcp.ts')], env: {} })
 })
 
-/* Many videos at once */
-app.post('/api/bulk', async (c) => {
+/* The queue */
+const add = (c: Context, orders: Order[], instead?: string) => {
+  const total = queue.items.length + orders.length
+  if (total > MAX_QUEUE) return c.json({ error: `That would be ${total} videos in the queue. ${MAX_QUEUE} is the most.` }, 400)
+  queue.add(orders, instead)
+  return c.json(queue.state())
+}
+/** The page that is open in the editor, exactly as it looks there. */
+app.post('/api/queue/page', async (c) => {
+  const body = await readJson(c)
+  const p = pages.get(String(body.pageId))
+  if (!p) return c.json({ error: 'This page isn’t loaded any more. Press Load again.' }, 404)
+  const settings = cleanSettings(body.settings)
+  const own = Array.isArray(body.own) ? body.own.map(Number).filter(Number.isFinite) : []
+  return add(c, [{ url: p.url, settings, own, page: p.measured(shapeOf(settings).view) }], String(body.instead ?? ''))
+})
+/** Many links at once, each at every screen. */
+app.post('/api/queue/links', async (c) => {
   const body = await readJson(c)
   const links = splitLinks(String(body.links ?? ''))
   const urls = [...new Set(links.map(cleanUrl))]
-  const bad = links.filter((l) => !cleanUrl(l))
-  if (bad.length) return c.json({ error: `${bad.length === 1 ? 'This doesn’t' : 'These don’t'} look like a web address: ${bad.slice(0, 5).join(', ')}` }, 400)
+  const bad = links.filter((l) => !cleanUrl(l)).slice(0, 5).join(', ')
+  if (bad) return c.json({ error: `This doesn’t look like a web address: ${bad}` }, 400)
   const widths = (Array.isArray(body.screens) ? body.screens : []).map((w) => cleanSettings({ screen: w }).screen)
   const screens = [...new Set(widths)]
   if (!urls.length) return c.json({ error: 'Paste at least one link.' }, 400)
   if (!screens.length) return c.json({ error: 'Choose at least one screen.' }, 400)
-  if (urls.length * screens.length > MAX_BULK) return c.json({ error: `That’s ${urls.length * screens.length} videos. ${MAX_BULK} at a time is the most.` }, 400)
-  if ([...bulks.values()].some((b) => !b.finished)) return c.json({ error: 'Other videos are still being made.' }, 409)
   const s = cleanSettings(body.settings)
-  return c.json(startBulk(urls.flatMap((url) => screens.map((w) => ({ url: url!, settings: bulkSettings(s, w, body.fit === true) })))).state())
+  return add(c, urls.flatMap((url) => screens.map((w) => ({ url: url!, settings: settingsFor(s, w, body.fit === true) }))))
 })
-app.get('/api/bulk/latest', (c) => c.json([...bulks.values()].at(-1)?.state() ?? null))
-app.get('/api/bulk/:id', (c) => {
-  const b = bulks.get(c.req.param('id'))
-  return b ? c.json(b.state()) : c.json({ error: 'That list is gone. The finished videos are still in their folder.' }, 404)
+app.get('/api/queue', (c) => c.json(queue.state()))
+app.get('/api/queue/live.jpg', (c) => picture(c, queue.live))
+app.post('/api/queue/start', async (c) => {
+  queue.start((await readJson(c)).again === true)
+  return c.json(queue.state())
 })
-app.get('/api/bulk/:id/live.jpg', (c) => picture(c, bulks.get(c.req.param('id'))?.live))
-app.get('/api/bulk/:id/:n/file', (c) => {
-  const b = bulks.get(c.req.param('id'))
-  const name = b?.items[Number(c.req.param('n'))]?.name
-  return b && name ? send(c, path.join(b.folder, name), 'video/mp4') : c.json({ error: 'Not found' }, 404)
+app.post('/api/queue/stop', (c) => {
+  queue.stop()
+  return c.json(queue.state())
 })
-app.post('/api/bulk/:id/retry', (c) => {
-  const b = bulks.get(c.req.param('id'))
-  b?.retry()
-  return b ? c.json(b.state()) : c.json({ error: 'That list is gone.' }, 404)
+app.delete('/api/queue', (c) => {
+  queue.clear(c.req.query('what') === 'all' ? 'all' : 'done')
+  return c.json(queue.state())
 })
-app.delete('/api/bulk/:id', (c) => {
-  bulks.get(c.req.param('id'))?.cancel()
-  return c.json({ ok: true })
+app.delete('/api/queue/:id', (c) => {
+  queue.remove(c.req.param('id'))
+  return c.json(queue.state())
+})
+app.get('/api/queue/:id/file', (c) => {
+  const i = queue.items.find((x) => x.id === c.req.param('id'))
+  return i?.name && i.batch ? send(c, path.join(saveFolder(), i.batch, `${i.name}.mp4`), 'video/mp4') : c.json({ error: 'Not found' }, 404)
 })
 
 /* The built interface */

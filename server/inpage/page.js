@@ -135,6 +135,7 @@
     st.textContent =
       'html,body,*{scroll-behavior:auto!important;scroll-snap-type:none!important;overflow-anchor:none!important}' +
       '::-webkit-scrollbar{display:none!important}' +
+      '[data-ws-sticky]{position:relative!important;inset:auto!important}' +
       // The floating "Made in Framer" badge that Framer adds on top of sites.
       '#__framer-badge-container{display:none!important}'
     ;(document.head || document.documentElement).append(st)
@@ -146,7 +147,16 @@
   const layoutTop = (el) => {
     const s = scroller()
     let y = 0
-    for (let e = el; e && e !== s; e = e.offsetParent) y += e.offsetTop + (e === el ? 0 : e.clientTop)
+    for (let e = el; e && e !== s; ) {
+      if (e.offsetTop === undefined) {
+        // Text that scales to fit sits inside a drawing, which has no layout position of its own.
+        const box = e.closest('svg').parentElement
+        y += e.getBoundingClientRect().top - box.getBoundingClientRect().top
+        e = box
+        y += e === s ? 0 : e.offsetTop
+      } else y += e.offsetTop + (e === el ? 0 : e.clientTop)
+      e = e === s ? null : e.offsetParent
+    }
     if (s !== doc() && !(el.offsetParent && s.contains(el.offsetParent) && getComputedStyle(s).position !== 'static')) {
       let sy = 0
       for (let e = s; e; e = e.offsetParent) sy += e.offsetTop
@@ -156,6 +166,16 @@
   }
   ws.layoutTop = layoutTop
 
+  /** Runs `fn` with every sticky element back at its own place in the page. */
+  const unstuck = (fn) => {
+    const list = [...document.querySelectorAll('body *')].filter((e) => getComputedStyle(e).position === 'sticky')
+    for (const e of list) e.setAttribute('data-ws-sticky', '')
+    try { return fn() } finally { for (const e of list) e.removeAttribute('data-ws-sticky') }
+  }
+  const positionOf = (el, cs = getComputedStyle(el)) => (el.hasAttribute('data-ws-sticky') ? 'sticky' : cs.position)
+  /** What an element says, without the styles and scripts some builders put inside it. */
+  const textOf = (el) => (el.innerText || (el.querySelector('style,script') ? '' : el.textContent) || '').trim().replace(/\s+/g, ' ')
+
   const kidsOf = (el) => (el.shadowRoot && !el.children.length ? el.shadowRoot.children : el.children)
 
   const flow = (el) => {
@@ -164,15 +184,16 @@
     for (const c of kidsOf(el)) {
       if (!(c instanceof HTMLElement) || SKIP.has(c.tagName)) continue
       const cs = getComputedStyle(c)
-      if (cs.display === 'none' || cs.position === 'fixed') continue
+      const pos = positionOf(c, cs)
+      if (cs.display === 'none' || pos === 'fixed') continue
       if (cs.display === 'contents') {
         inFlow.push(...flow(c))
         continue
       }
       if (BANNER.test(c.id + ' ' + (c.getAttribute('class') || '')) && c.offsetHeight < REF * 0.6) continue
-      if (cs.position === 'sticky' && c.offsetHeight < REF * 0.3) continue
+      if (pos === 'sticky' && c.offsetHeight < REF * 0.3) continue
       if (c.offsetHeight < 24 || c.offsetWidth < innerWidth * 0.5) continue
-      ;(cs.position === 'absolute' ? floating : inFlow).push(c)
+      ;(pos === 'absolute' ? floating : inFlow).push(c)
     }
     return (inFlow.length ? inFlow : floating).sort((a, b) => layoutTop(a) - layoutTop(b))
   }
@@ -189,7 +210,7 @@
     const list = [...(el.matches('h1,h2,h3') ? [el] : []), ...el.querySelectorAll('h1,h2,h3,[role=heading]')]
     let best = null
     for (const h of list) {
-      if (!h.offsetHeight || !h.textContent.trim()) continue
+      if (!h.offsetHeight || !textOf(h)) continue
       const y = layoutTop(h)
       if (y - top > Math.max(260, Math.min(el.offsetHeight * 0.6, REF * 0.7))) continue
       const size = parseFloat(getComputedStyle(h).fontSize)
@@ -209,9 +230,16 @@
     return best
   }
 
+  /** One screen that stays put while its tall section scrolls by. */
   const holdsPinnedScene = (el) =>
-    [...el.querySelectorAll('*')].filter((c) => {
-      return c.offsetHeight >= innerHeight * 0.5 && c.offsetWidth >= innerWidth * 0.5 && getComputedStyle(c).position === 'sticky'
+    [...el.querySelectorAll('[data-ws-sticky]')].filter((c) => {
+      if (c.offsetHeight < innerHeight * 0.5 || c.offsetWidth < innerWidth * 0.5) return false
+      let track = c.parentElement
+      while (track !== el && getComputedStyle(track).display === 'contents') track = track.parentElement
+      // It has to fill the section. A sticky hero that the next sections slide over is not a scene.
+      if (track.offsetHeight < el.offsetHeight * 0.7) return false
+      const others = flow(track).filter((k) => k !== c && !k.contains(c)).reduce((sum, k) => sum + k.offsetHeight, 0)
+      return track.offsetHeight - c.offsetHeight - others >= innerHeight * 0.3
     }).length === 1
 
   /** Would this wrapper read as several sections of equal weight? */
@@ -228,7 +256,7 @@
   }
 
   const blocks = (el, depth = 0) => {
-    const kids = flow(el)
+    let kids = flow(el)
     if (!kids.length || depth > 16) return [el]
     if (kids.length === 1) {
       const k = kids[0]
@@ -238,14 +266,25 @@
     if (!stacked(kids)) {
       // Decorative layers lie over the real content: follow the one that spans the block.
       const main = kids.filter((k) => k.offsetHeight >= el.offsetHeight * 0.85)
-      return main.length === 1 ? blocks(main[0], depth + 1) : [el]
+      if (main.length === 1) return blocks(main[0], depth + 1)
+      // Something small that lies on top of a section doesn't make the page one block.
+      const inside = (k, o) => {
+        const a = layoutTop(k), b = layoutTop(o)
+        return o !== k && o.offsetHeight > k.offsetHeight && Math.min(a + k.offsetHeight, b + o.offsetHeight) - Math.max(a, b) >= k.offsetHeight * 0.8
+      }
+      kids = kids.filter((k) => !kids.some((o) => inside(k, o)))
+      if (kids.length < 2 || !stacked(kids)) return [el]
     }
+    // A wrapper that is most of the page holds the sections, whatever they look like.
+    const isPage = (k) => k.offsetHeight >= ws.pageHeight() * 0.6 && kids.filter((o) => o !== k && o.offsetHeight >= 280).length < 3
     return kids.flatMap((k) => {
       if (k.classList.contains('pin-spacer') || holdsPinnedScene(k)) return [k]
       const inner = [...k.querySelectorAll('section,article')].filter((s) => s.offsetWidth > innerWidth * 0.5 && s.offsetHeight > 150)
       const parts = blocks(k, depth + 1)
       if (parts.length < 2) return [k]
-      if (k.tagName === 'MAIN' || (inner.length >= 2 && !SEMANTIC.has(k.tagName))) return parts
+      // The next sections slide over a hero that stays behind.
+      if (parts.some((p) => p.hasAttribute('data-ws-sticky') && p.offsetHeight >= innerHeight * 0.6)) return parts
+      if (k.tagName === 'MAIN' || (inner.length >= 2 && !SEMANTIC.has(k.tagName)) || (isPage(k) && parts.length > 2)) return parts
       const tall = SEMANTIC.has(k.tagName) ? REF * 2.5 : REF * 1.2
       return k.offsetHeight > tall && goodSplit(parts) ? parts : [k]
     })
@@ -279,7 +318,7 @@
 
   const isFooter = (el) =>
     el.matches('footer,[role=contentinfo]') ||
-    [...el.querySelectorAll('footer,[role=contentinfo]')].some((f) => f.offsetHeight >= el.offsetHeight * 0.6)
+    [...el.querySelectorAll('footer,[role=contentinfo]')].some((f) => f.offsetHeight >= el.offsetHeight * 0.6 && layoutTop(f) - layoutTop(el) < 280)
 
   /** First thing a viewer would look at inside a block. */
   const contentTop = (el) => {
@@ -294,13 +333,73 @@
       const p = w.currentNode.parentElement
       if (w.currentNode.textContent.trim() && p && !SKIP.has(p.tagName) && p.offsetHeight) see(p)
     }
-    for (const m of [...el.querySelectorAll('img,video,canvas,picture')].slice(0, 12)) if (m.offsetHeight > 20 && m.offsetHeight < REF) see(m)
+    for (const m of [...el.querySelectorAll('img,video,canvas,picture,iframe')].slice(0, 12)) if (m.offsetHeight > 20 && m.offsetHeight < REF) see(m)
     return best === Infinity ? top : best
+  }
+
+  /** True if there is nothing but empty space between the top of a block and its first content. */
+  const bareUntil = (el, y) =>
+    !ground(el).startsWith('image') &&
+    ![...el.querySelectorAll('img,video,canvas,svg,picture,iframe')].some((m) => m.getBoundingClientRect().height > 100 && layoutTop(m.closest('svg') ? m.closest('svg').parentElement : m) < y - 50)
+
+  const rgba = (c) => { const n = (c.match(/[\d.]+/g) || []).map(Number); return c.startsWith('rgb') && n.length >= 3 ? [n[0], n[1], n[2], n.length > 3 ? n[3] : 1] : null }
+  const opacityOf = (el) => {
+    let seen = 1
+    for (let e = el; e && seen > 0.05; e = e.parentElement) seen *= +getComputedStyle(e).opacity
+    return seen
+  }
+  /** Can this text be seen at this spot? Not if something covers it, nor if it is white on white. */
+  const shows = (p, cs, x, y) => {
+    const ink = rgba(cs.color)
+    const plain = !ink || ink[3] < 0.3
+    let reached = cs.pointerEvents === 'none'
+    for (const e of document.elementsFromPoint(x, y)) {
+      if (e === p || p.contains(e)) { reached = true; continue }
+      if (opacityOf(e) < 0.5) continue
+      const back = getComputedStyle(e)
+      const colour = rgba(back.backgroundColor)
+      const picture = /^(IMG|VIDEO|CANVAS|IFRAME)$/.test(e.tagName) || back.backgroundImage !== 'none'
+      if (!picture && !(colour && colour[3] > 0.5)) continue
+      if (!reached) return false
+      return picture || plain || Math.abs(ink[0] - colour[0]) + Math.abs(ink[1] - colour[1]) + Math.abs(ink[2] - colour[2]) > 90
+    }
+    return reached && (plain || ink[0] + ink[1] + ink[2] < 675)
+  }
+  /** Is there text on screen that a viewer can really read right now? */
+  const readable = (el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let n = 0; w.nextNode() && n < 400; n++) {
+      const p = w.currentNode.parentElement
+      if (w.currentNode.textContent.trim().length < 1 || SKIP.has(p.tagName)) continue
+      const cs = getComputedStyle(p)
+      if (parseFloat(cs.fontSize) < 16 || cs.visibility === 'hidden') continue
+      const r = p.getBoundingClientRect()
+      if (!r.width || r.height < 12 || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) continue
+      if (opacityOf(p) <= 0.7) continue
+      // The words themselves, because their box can be much wider.
+      const words = document.createRange()
+      words.selectNodeContents(w.currentNode)
+      const t = words.getBoundingClientRect()
+      const y = t.top + Math.min(t.height / 2, parseFloat(cs.fontSize) * 0.6)
+      if ([t.left + 3, t.left + t.width / 2, t.right - 3].every((x) => shows(p, cs, x, y))) return true
+    }
+    return false
+  }
+  /** How much of the screen the biggest picture of a block fills. */
+  const pictured = (el) => {
+    let best = 0
+    for (const m of el.querySelectorAll('img,video,canvas')) {
+      const r = m.getBoundingClientRect()
+      const area = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0))
+      if (area > best) best = area
+    }
+    return best / (innerWidth * innerHeight)
   }
 
   /* --------------------------------------------------------------- sections */
 
-  ws.sections = () => {
+  ws.sections = () => unstuck(findSections)
+  const findSections = () => {
     const s = scroller()
     const list = blocks(s === doc() ? document.body : s)
     const out = []
@@ -333,7 +432,7 @@
         return
       }
       const content = Math.min(contentTop(el), h ? h.y : Infinity)
-      out.push({ el, head: h && h.el, top: Math.min(top, content), height, flush: !!g && !!changed, content, footer: isFooter(el), label: h ? h.el.textContent.trim().replace(/\s+/g, ' ').slice(0, 60) : '' })
+      out.push({ el, head: h && h.el, top: Math.min(top, content), height, flush: !!g && !!changed, content, footer: isFooter(el), label: h ? textOf(h.el).slice(0, 60) : '', held: !!el.closest('[data-ws-sticky]') || getComputedStyle(el).position === 'fixed', scene: height > innerHeight * 1.4 && holdsPinnedScene(el), bare: bareUntil(el, content) })
     })
     if (out.length < 2) {
       const heads = [...document.querySelectorAll('h1,h2')].filter((h) => h.offsetHeight && !h.closest('dialog,nav'))
@@ -341,7 +440,7 @@
         return heads.map((el, i) => {
           const top = layoutTop(el)
           const next = heads[i + 1] ? layoutTop(heads[i + 1]) : ws.pageHeight()
-          return { el, head: el, top, height: next - top, flush: false, content: top, footer: false, label: el.textContent.trim().slice(0, 60) }
+          return { el, head: el, top, height: next - top, flush: false, content: top, footer: false, label: textOf(el).slice(0, 60), held: !!el.closest('[data-ws-sticky]') }
         })
       }
     }
@@ -376,6 +475,8 @@
   /** Scroll position that shows a section best with a header this tall on screen. */
   ws.stopFor = (sec, header) => {
     const air = sec.content - sec.top
+    // More empty space than fits on the screen: go to where something is.
+    if (sec.bare && air > innerHeight * 0.6) return sec.content - Math.max(innerHeight * 0.25, header + 28)
     // Coloured or full-screen sections line up edge to edge if their content clears the header.
     if (sec.flush || sec.height >= innerHeight * 0.9) {
       if (air >= header + 16) return sec.top
@@ -385,6 +486,41 @@
   }
 
   const wait = (ms) => new Promise((r) => (window.__clk ? window.__clk.real(r, ms) : setTimeout(r, ms)))
+
+  /** Is a loading animation still in front of the page, or keeping it from scrolling? */
+  const covered = () => {
+    const held = [document.documentElement, document.body].some((e) => getComputedStyle(e).overflowY === 'hidden')
+    const s = ws.findScroller()
+    if (held && s === doc() && s.scrollHeight - innerHeight > 60) return true
+    const covers = (x, y) => {
+      for (const hit of document.elementsFromPoint(innerWidth * x, innerHeight * y)) {
+        if (opacityOf(hit) < 0.05) continue
+        for (let e = hit; e && e !== document.body; e = e.parentElement) {
+          if (getComputedStyle(e).position !== 'fixed') continue
+          const r = e.getBoundingClientRect()
+          return r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.5 && !e.contains(s) && !e.querySelector('main,section')
+        }
+        return false
+      }
+      return false
+    }
+    return [[0.5, 0.5], [0.1, 0.3], [0.9, 0.3], [0.1, 0.9], [0.9, 0.9]].filter(([x, y]) => covers(x, y)).length >= 3
+  }
+  /** Framer pages look finished before their scripts run, and only then the intro starts. */
+  const asleep = () => {
+    const root = document.querySelector('#main[data-framer-hydrate-v2]')
+    return !!root && !Object.keys(root).some((k) => k.startsWith('__react'))
+  }
+  /** Wait for the intro to be over, and for what comes in after it. */
+  ws.intro = async (max = 12000) => {
+    const t0 = Date.now()
+    let clear = t0
+    while (Date.now() - t0 < max && Date.now() - clear < 1300) {
+      if (asleep() || covered()) clear = Date.now()
+      await wait(100)
+    }
+    ws.scroller = null
+  }
 
   /** Wait until the page has stopped growing. */
   const settle = async () => {
@@ -398,6 +534,7 @@
   /** Walk down the page once so lazy content loads, then measure from the top. */
   ws.scout = async ({ limit = 60000, budget = 14000 } = {}) => {
     ws.tame()
+    await ws.intro()
     ws.findScroller()
     const t0 = Date.now()
     for (let y = 0; y < Math.min(ws.max(), limit) && Date.now() - t0 < budget; y += innerHeight * 0.6) {
@@ -418,6 +555,28 @@
       result = await measure()
     }
     return { height: Math.round(ws.pageHeight()), sections: result, title: document.title }
+  }
+
+  /** A pinned scene often starts empty and builds up while it is scrolled. Stop once it says something. */
+  const sceneStop = async (sec, start) => {
+    const end = Math.min(sec.top + sec.height - innerHeight, ws.max())
+    let big = { y: start, fills: 0 }
+    for (let i = 0; i <= 8; i++) {
+      const y = Math.round(start + ((end - start) * i) / 8)
+      ws.scrollTo(y)
+      await wait(i ? 260 : 400)
+      if (readable(sec.el)) {
+        if (!i || i === 8) return y
+        // It has only just appeared. A little further it has arrived.
+        const settled = Math.round(y + (end - start) / 16)
+        ws.scrollTo(settled)
+        await wait(260)
+        return readable(sec.el) ? settled : y
+      }
+      const fills = pictured(sec.el)
+      if (fills > big.fills + 0.1) big = { y, fills }
+    }
+    return big.y
   }
 
   /** Every section, with the spot where the video should stop for it. */
@@ -443,14 +602,15 @@
           if (short > 0 && short < 260) stop -= short
         }
       }
-      const st = getComputedStyle(sec.el).position
+      if (sec.scene && stop > 0) stop = await sceneStop(sec, stop)
       result.push({
         top: Math.round(sec.top),
         height: Math.round(sec.height),
         stop: Math.max(0, Math.round(stop)),
         footer: sec.footer,
         label: sec.label,
-        path: st === 'sticky' || st === 'fixed' ? '' : pathOf(sec.el),
+        // Something that sticks moves by itself, so it can't tell whether the page moved.
+        path: sec.held ? '' : pathOf(sec.el),
         header,
       })
     }

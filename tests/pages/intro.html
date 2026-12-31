@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Loading animation</title>
+<style>
+  body { margin: 0; font: 40px sans-serif }
+  section { height: 900px; padding: 100px; background: #00a000 }
+  #intro { position: fixed; inset: 0; z-index: 99; background: #d00000 }
+</style>
+<section><h1>Ready</h1></section><section><h2>More</h2></section><section><h2>End</h2></section>
+<script>
+  // Comes in a moment after the page looked finished.
+  setTimeout(() => {
+    const e = document.createElement('div')
+    e.id = 'intro'
+    document.body.append(e)
+    document.documentElement.style.overflow = 'hidden'
+    setTimeout(() => { e.remove(); document.documentElement.style.overflow = '' }, 3500)
+  }, 700)
+</script>

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { CircleAlert } from 'lucide-react'
 import { positionAt, viewOf, type Timeline, type ViewKey } from '../../shared/timeline'
 import type { ViewState } from '../../shared/api'
 import { api } from '@/lib/client'
+import { t } from '@/lib/i18n'
 import { useTime } from '@/lib/player'
 import { cn } from '@/lib/utils'
-import { LoadingPage, LivePicture } from './loading'
+import { LoadingPicture, LoadingStatus } from './loading'
 
 /** Shows the page as it looks at one scroll position, out of the recorded preview. */
 function useScrub(src: string | null, meta: ViewState['preview'], y: number) {
@@ -44,11 +46,13 @@ export function Preview(p: {
   host: string
   look: ViewKey
   view: ViewState | undefined
-  /** The frame that is being recorded right now. */
-  recording: string | null
+  /** Why there is no page. */
+  problem: string | null
   timeline: Timeline | null
   selectedStop: { n: number; y: number } | null
   onDragStop: (y: number) => void
+  /** The page map, next to the page. */
+  children: ReactNode
 }) {
   const time = useTime()
   const { width: vw, height: vh } = viewOf(p.look)!
@@ -73,54 +77,54 @@ export function Preview(p: {
   }
   const up = () => { drag.current = null }
 
+  const ratio = vw / vh
+  const tall = ratio < 1.2
+  const loading = p.pageId && !p.problem && p.view?.status !== 'error' && p.view?.status !== 'ready'
+  // Both the page and its map grow with the window, and always fit in it.
+  const size: CSSProperties = { width: `min(100cqw - 7.75rem, (100cqh - 1.625rem) * ${ratio})` }
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border bg-muted">
-      <div className="flex h-7 shrink-0 items-center gap-1.5 border-b bg-card px-3 text-xs text-muted-foreground">
-        <span className="size-2 rounded-full bg-muted-foreground/40" /><span className="size-2 rounded-full bg-muted-foreground/40" /><span className="size-2 rounded-full bg-muted-foreground/40" />
-        <span className="ml-1.5 truncate">{p.host || 'No page loaded'}</span>
+    <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center gap-3">
+      <div className="flex shrink-0 flex-col overflow-hidden rounded-lg border bg-muted" style={size}>
+        <div className="flex h-6 shrink-0 items-center gap-1 border-b bg-card px-2.5 text-xs text-muted-foreground">
+          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" /><span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" /><span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
+          <span className="ml-1.5 truncate">{p.host || t('No page loaded')}</span>
+        </div>
+        <div
+          ref={box} data-testid="stage" className={cn('relative w-full overflow-hidden', stop && 'cursor-grab touch-none active:cursor-grabbing')}
+          style={{ aspectRatio: `${vw} / ${vh}` }}
+          onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+        >
+          {p.pageId && p.view?.height && !painted && (
+            <img
+              src={api.file(p.pageId, p.look, 'map.jpg', p.view.photo ? 'final' : '')} alt={t('Picture of {site}', { site: p.host })} draggable={false}
+              className="absolute top-0 left-0 w-full max-w-none select-none"
+              style={{ transform: `translateY(${(-shown / p.view.height) * 100}%)` }}
+            />
+          )}
+          {blob && (
+            <video
+              ref={video} src={blob} muted playsInline preload="auto" onSeeked={onSeeked} onLoadedData={onLoaded}
+              className={cn('pointer-events-none absolute inset-0 size-full object-cover', !painted && 'opacity-0')}
+            />
+          )}
+          {stop && painted && (
+            <span className="absolute top-2 right-2 rounded-md bg-stop px-2 py-1 text-xs font-medium text-stop-foreground shadow">{tall ? t('Stop {n}', { n: stop.n }) : t('Stop {n} · drag the page to adjust', { n: stop.n })}</span>
+          )}
+          {loading && !p.view?.height && <LoadingPicture pageId={p.pageId!} look={p.look} view={p.view} />}
+          {p.problem ? (
+            <div role="alert" className="absolute inset-0 grid content-center justify-items-center gap-2 bg-card px-6 text-center text-sm text-balance">
+              <CircleAlert className="size-6 text-destructive" aria-hidden />
+              <p className="font-medium">{t('This page couldn’t be loaded')}</p>
+              <p className="text-muted-foreground">{p.problem}</p>
+            </div>
+          ) : !p.pageId && (
+            <p className="absolute inset-0 grid place-items-center px-6 text-center text-sm text-balance text-muted-foreground">{t('Paste a link above and press Load to see the page here.')}</p>
+          )}
+          {loading && !tall && <div className="absolute inset-x-0 bottom-0 border-t bg-background px-4 py-2.5"><LoadingStatus key={p.pageId + p.look} view={p.view} /></div>}
+        </div>
       </div>
-      <div
-        ref={box} data-testid="stage" className={cn('relative w-full overflow-hidden', stop && 'cursor-grab touch-none active:cursor-grabbing')}
-        style={{ aspectRatio: `${vw} / ${vh}` }}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-      >
-        {p.pageId && p.view?.height && !painted && (
-          <img
-            src={api.file(p.pageId, p.look, 'map.jpg', p.view.photo ? 'final' : '')} alt={`Picture of ${p.host}`} draggable={false}
-            className="absolute top-0 left-0 w-full max-w-none select-none"
-            style={{ transform: `translateY(${(-shown / p.view.height) * 100}%)` }}
-          />
-        )}
-        {blob && (
-          <video
-            ref={video} src={blob} muted playsInline preload="auto" onSeeked={onSeeked} onLoadedData={onLoaded}
-            className={cn('pointer-events-none absolute inset-0 size-full object-cover', !painted && 'opacity-0')}
-          />
-        )}
-        {stop && painted && (
-          <span className="absolute top-2 right-2 rounded-md bg-stop px-2 py-1 text-xs font-medium text-stop-foreground shadow">Stop {stop.n} · drag the page to adjust</span>
-        )}
-        {p.recording && (
-          <>
-            <LivePicture src={p.recording} />
-            <span className="absolute top-2 left-2 flex items-center gap-1.5 rounded-md bg-background/90 px-2 py-1 text-xs font-medium shadow">
-              <i className="size-2 animate-pulse rounded-full bg-destructive motion-reduce:animate-none" /> Recording this frame
-            </span>
-          </>
-        )}
-        {!p.pageId ? (
-          <p className="absolute inset-0 grid place-items-center px-6 text-center text-sm text-balance text-muted-foreground">Paste a link above and press Load to see the page here.</p>
-        ) : p.view?.status !== 'error' && p.view?.status !== 'ready' && (
-          <LoadingPage key={p.pageId + p.look} pageId={p.pageId} look={p.look} view={p.view} narrow={vw / vh < 0.8} flat={vw / vh > 1.3} />
-        )}
-      </div>
+      {!(loading && tall) && <div className={cn('w-28 shrink-0', !p.children && 'rounded-lg bg-muted/50')} style={{ height: `min(100cqh, (100cqw - 7.75rem) / ${ratio} + 1.625rem)` }}>{p.children}</div>}
+      {loading && tall && <div className="w-60 shrink-0"><LoadingStatus key={p.pageId + p.look} view={p.view} column /></div>}
     </div>
   )
-}
-
-/** The size the preview takes inside the column: tall formats are capped by height. */
-export const stageWidth = (look: ViewKey) => {
-  const { width, height } = viewOf(look)!
-  const ratio = width / height
-  return ratio > 1.3 ? '100%' : `min(100%, ${Math.round(ratio < 0.8 ? ratio * 569 : 460)}px)`
 }

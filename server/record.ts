@@ -149,6 +149,8 @@ async function openStepped(url: string, v: View, scale: number, signal?: AbortSi
     const tab = await Tab.open({ url, viewWidth: v.width, viewHeight: v.height, clean: v.clean, scale, stepped: true, signal })
     try {
       await tab.quiet(1500)
+      // The video opens on the page itself, not on its loading animation.
+      await tab.run('__ws.intro()').catch(() => {})
       await tab.stopPump()
       await tab.run('__ws.tame(); __ws.findScroller(); __ws.scrollTo(0)')
       await tab.freeze()
@@ -215,6 +217,10 @@ export interface RenderOptions {
   /** Sections measured earlier, to notice if the layout has moved since. */
   sections: Section[]
   file: string
+  /** Frames where the video can be cut without encoding it again. */
+  cuts?: number[]
+  /** Frames to save as pictures. */
+  pictures?: { at: Map<number, string>; format: 'png' | 'jpg' }
   onProgress: (phase: 'opening' | 'recording' | 'finishing', done: number, total: number) => void
   /** Gets every frame that was drawn, to show how it's going. */
   onFrame?: (jpeg: Buffer) => void
@@ -228,7 +234,7 @@ export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[];
   const dt = 1000 / o.fps
   o.onProgress('opening', 0, plan.length)
   const tab = await openStepped(o.url, v, f.width / v.width, o.signal)
-  const enc = new Encoder({ file: o.file, fps: o.fps, width: f.width, height: f.height })
+  const enc = new Encoder({ file: o.file, fps: o.fps, width: f.width, height: f.height, cuts: o.cuts })
   const scroll: number[] = []
   try {
     // Each stop belongs to the section it shows. If that section moves, so does the stop.
@@ -257,6 +263,12 @@ export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[];
       last = (await settledFrame(tab, dt)) ?? last
       if (!last) throw new Error('Chrome returned no picture.')
       await enc.write(last)
+      const picture = o.pictures?.at.get(i)
+      if (picture) {
+        // The same moment once more, but sharper than a frame of a video has to be.
+        const sharp = await tab.frame(0.01, o.pictures!.format === 'png' ? { format: 'png' } : { format: 'jpeg', quality: 98 })
+        if (sharp) await writeFile(picture, sharp)
+      }
       o.onFrame?.(last)
       o.onProgress('recording', i + 1, plan.length)
     }

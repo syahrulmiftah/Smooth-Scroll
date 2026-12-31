@@ -26,6 +26,8 @@ export interface EncoderOptions {
   height: number
   /** Every frame a keyframe, so the preview can jump anywhere at once. */
   seekable?: boolean
+  /** Frames where the video can be cut later without encoding it again. */
+  cuts?: number[]
 }
 
 /** Takes JPEG frames one at a time and writes an MP4. */
@@ -43,6 +45,8 @@ export class Encoder {
       '-vf', `scale=${o.width}:${o.height}:${COLOUR}:flags=lanczos+accurate_rnd,setsar=1,format=yuv420p`,
       '-c:v', 'libx264',
       ...(o.seekable ? ['-preset', 'ultrafast', '-crf', '22', '-g', '1'] : ['-preset', big ? 'veryfast' : 'fast', '-crf', big ? '18' : '16', '-profile:v', 'high']),
+      // Half a frame early, so that rounding never makes it the next one.
+      ...(o.cuts?.length ? ['-force_key_frames', o.cuts.map((f) => (Math.max(0, f - 0.5) / o.fps).toFixed(6)).join(',')] : []),
       ...TAGS, '-movflags', '+faststart', o.file,
     ], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
     this.p.stderr.on('data', (d) => (this.log = (this.log + d).slice(-4000)))
@@ -70,4 +74,11 @@ export class Encoder {
     this.p.kill()
     return this.closed
   }
+}
+
+/** Copies frames `from` up to `to` into a file of their own, as they are. `from` has to be one of the encoder's cuts. */
+export async function cut(file: string, fps: number, from: number, to: number, out: string, signal?: AbortSignal) {
+  // Rounded down: a moment too late, and the first frame would be left out.
+  const start = (Math.floor((from * 1e6) / fps) / 1e6).toFixed(6)
+  await ffmpeg(['-loglevel', 'error', '-ss', start, '-i', file, '-map', '0:v', '-c', 'copy', '-frames:v', String(to - from), '-movflags', '+faststart', out], signal)
 }

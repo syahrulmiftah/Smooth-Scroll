@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { constants, copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { shapeOf, type Settings } from '../shared/timeline'
@@ -22,38 +22,51 @@ let folder = ''
 /** Where finished videos go. The desktop app passes its own folder on. */
 export const saveFolder = () => (folder ||= process.env.SCROLL_SAVE || path.join(videos(), 'Website Scroll Videos'))
 
-export function videoName(url: string, s: Settings, withPath = false) {
+/** Only letters and numbers, with dashes in between. */
+const words = (text: string, most: number) => text.normalize().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-/, '').slice(0, most).replace(/-$/, '')
+
+/** "03-pricing-plans", for the clip and the picture of a section. */
+export const shotName = (i: number, label: string) => [String(i + 1).padStart(2, '0'), words(label.toLowerCase(), 30)].filter(Boolean).join('-')
+
+/** Without the ".mp4". */
+export function videoName(url: string, s: Settings) {
   const { width, height } = shapeOf(s)
   const u = new URL(url)
   // Pages of the same site need names of their own.
   let where = ''
-  if (withPath) {
-    try { where = decodeURIComponent(u.pathname) } catch { where = u.pathname }
-    where = where.replace(/\.\w{2,5}$/, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60)
-  }
+  try { where = decodeURIComponent(u.pathname) } catch { where = u.pathname }
+  where = words(where.replace(/\.\w{2,5}$/, ''), 40)
   const kind = (s.format === 'custom' ? `${width}x${height}` : s.format) + (s.screen === 1440 ? '' : `-screen${s.screen}`)
-  return `${u.hostname.replace(/^www\./, '')}${where && `-${where}`}-scroll-${kind}-${s.fps}fps.mp4`
+  return `${u.hostname.replace(/^www\./, '')}${where && `-${where}`}-scroll-${kind}-${s.fps}fps`
 }
 
-/** Copies a finished video into the folder, as "name (2).mp4" if the name is taken. */
-export function keep(file: string, name: string) {
-  const to = saveFolder()
-  const { name: base, ext } = path.parse(name)
+/** A folder for everything that is made in one go, named after the moment it began. */
+export function batchName(now = new Date()) {
+  const two = (n: number) => String(n).padStart(2, '0')
+  const name = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}`
+  for (let i = 1; ; i++) {
+    const free = i === 1 ? name : `${name} (${i})`
+    if (!existsSync(path.join(saveFolder(), free))) return free
+  }
+}
+
+/**
+ * Copies a finished video into the folder of its batch. What was made along with it
+ * goes into a folder of the same name. Returns that name, "name (2)" if it was taken.
+ */
+export function keep(video: string, extras: string | null, batch: string, name: string) {
+  const to = path.join(saveFolder(), batch)
+  let free = name
+  for (let i = 2; existsSync(path.join(to, `${free}.mp4`)) || existsSync(path.join(to, free)); i++) free = `${name} (${i})`
+  const target = path.join(to, free)
   try {
     mkdirSync(to, { recursive: true })
-    for (let i = 1; ; i++) {
-      const target = path.join(to, i === 1 ? name : `${base} (${i})${ext}`)
-      try {
-        copyFileSync(file, target, constants.COPYFILE_EXCL)
-        rmSync(file, { force: true })
-        return target
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
-          throw e
-        }
-      }
-    }
+    if (extras) cpSync(extras, target, { recursive: true })
+    cpSync(video, `${target}.mp4`)
+    return free
   } catch {
+    // Half a video is worse than none. Nothing had this name before.
+    for (const f of [target, `${target}.mp4`]) try { rmSync(f, { recursive: true, force: true }) } catch { /* Then it stays. */ }
     throw new PageError(`The video couldn’t be saved in ${to}. Is the disk full, or the folder protected?`)
   }
 }

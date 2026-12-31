@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import {
-  MAX_OWN_STOPS, shapeOf, timelineFor, type Section, type Settings, type ViewKey,
-} from '../shared/timeline'
-import type { JobState, PageState, Scan, ViewState } from '../shared/api'
+import type { Section, ViewKey } from '../shared/timeline'
+import type { PageState, Scan, ViewState } from '../shared/api'
 import { DATA, PageError } from './chrome'
-import { bulks } from './bulk'
-import { videoName } from './save'
-import { recordPreview, renderVideo, scout, type PreviewInfo } from './record'
+import { queue, queues, type Measured } from './queue'
+import { recordPreview, scout, type PreviewInfo } from './record'
 
 /** Emptied at every start. The AI connection runs next to the app, so it has a folder of its own. */
 export const TMP = process.env.SCROLL_TMP || path.join(DATA, '.tmp')
@@ -56,11 +53,11 @@ interface View {
   height: number
   measured: Promise<void>
   photo: Promise<void>
+  /** When it was measured. */
+  at: number
   stop: AbortController
   /** The newest small picture of the page being read. */
   live?: Buffer
-  /** Videos being made that need this view. */
-  users: number
 }
 
 export class PageSession {
@@ -83,7 +80,7 @@ export class PageSession {
     mkdirSync(dir, { recursive: true })
     const stop = new AbortController()
     const v: View = {
-      dir, state: { status: 'opening', progress: 0 }, sections: [], height: 0, measured: Promise.resolve(), photo: Promise.resolve(), stop, users: 0,
+      dir, state: { status: 'opening', progress: 0 }, sections: [], height: 0, measured: Promise.resolve(), photo: Promise.resolve(), at: 0, stop,
     }
     this.views.set(key, v)
     const signal = AbortSignal.any([this.stop.signal, stop.signal])
@@ -117,6 +114,7 @@ export class PageSession {
         const r = await scout(this.url, key, dir, signal, true, tell)
         v.height = r.height
         v.sections = r.sections
+        v.at = Date.now()
         this.title = r.title
         publish()
         ok()
@@ -135,11 +133,17 @@ export class PageSession {
   /** Give up on half-made views nobody is looking at any more. */
   focus(key: ViewKey) {
     for (const [k, v] of this.views) {
-      if (k === key || v.users || v.state.status === 'ready' || v.state.status === 'error') continue
+      if (k === key || v.state.status === 'ready' || v.state.status === 'error') continue
       v.stop.abort()
       this.views.delete(k)
     }
     return this.view(key)
+  }
+
+  /** What is known about the page in this shape, if anything. */
+  measured(key: ViewKey): Measured | undefined {
+    const v = this.views.get(key)
+    return v?.height ? { height: v.height, sections: v.sections, at: v.at } : undefined
   }
 
   state(): PageState {
@@ -161,73 +165,6 @@ export function openPage(url: string, key: ViewKey) {
   return p
 }
 
-/* ----------------------------------------------------------------- renders */
-
-export class Job {
-  readonly id = randomUUID()
-  readonly dir = path.join(TMP, 'jobs', this.id)
-  readonly file = path.join(this.dir, 'video.mp4')
-  readonly name: string
-  readonly pageId: string
-  readonly stop = new AbortController()
-  state: JobState = { status: 'waiting', progress: 0 }
-  finished = 0
-  live?: Buffer
-
-  constructor(page: PageSession, settings: Settings, own: number[]) {
-    this.pageId = page.id
-    this.name = videoName(page.url, settings)
-    mkdirSync(this.dir, { recursive: true })
-    void this.run(page, settings, own)
-  }
-
-  private async run(page: PageSession, s: Settings, own: number[]) {
-    const { signal } = this.stop
-    let release = () => {}
-    let pictures = 0
-    let shown = 0
-    try {
-      await rendering.run(async () => {
-        const shape = shapeOf(s)
-        const view = page.view(shape.view)
-        view.users++
-        release = () => { view.users-- }
-        await view.measured
-        signal.throwIfAborted()
-        const timeline = timelineFor(s, view, own.slice(0, MAX_OWN_STOPS))
-        let started = 0
-        await renderVideo({
-          url: page.url, format: shape, fps: s.fps, timeline, sections: view.sections, file: this.file, signal,
-          onFrame: (jpeg) => {
-            if (performance.now() - shown < 700) return
-            shown = performance.now()
-            this.live = jpeg
-            pictures++
-          },
-          onProgress: (phase, done, total) => {
-            if (done === 1) started = performance.now()
-            const left = done > 15 ? ((performance.now() - started) / (done - 1)) * (total - done) / 1000 : undefined
-            this.state = { status: phase, progress: done / total, secondsLeft: left, frame: done, frames: total, live: pictures }
-          },
-        })
-      }, signal)
-      this.state = { status: 'done', progress: 1, bytes: statSync(this.file).size }
-    } catch (e) {
-      this.state = signal.aborted ? { status: 'cancelled', progress: 0 } : { status: 'error', progress: 0, error: explain(e) }
-    }
-    release()
-    this.live = undefined
-    this.finished = Date.now()
-  }
-
-  remove() {
-    this.stop.abort()
-    setTimeout(() => rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }), 1500).unref()
-  }
-}
-
-export const jobs = new Map<string, Job>()
-
 /* ------------------------------------------------------------------ upkeep */
 
 /** Everything in .tmp is made by this app and can be made again. */
@@ -235,14 +172,11 @@ export function startUpkeep() {
   rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   setInterval(() => {
     const now = Date.now()
-    for (const [id, b] of bulks) if (b.finished && now - b.finished > 24 * HOUR) bulks.delete(id)
-    for (const [id, j] of jobs) if (j.finished && now - j.finished > HOUR) { j.remove(); jobs.delete(id) }
     for (const [id, p] of pages) if (now - p.used > HOUR) { p.close(); pages.delete(id) }
   }, 60_000).unref()
 }
 
 export function closeAll() {
-  for (const b of bulks.values()) b.cancel()
-  for (const j of jobs.values()) j.stop.abort()
+  for (const q of [queue, ...queues.values()]) q.stop()
   for (const p of pages.values()) p.stop.abort()
 }

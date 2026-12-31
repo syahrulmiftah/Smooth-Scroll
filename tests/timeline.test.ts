@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DEFAULTS, buildTimeline, ease, evenStops, framePosition, planFrames, positionAt, scrollEnd, sectionStops,
+  DEFAULTS, buildTimeline, ease, evenStops, framePosition, planFrames, positionAt, scrollEnd, sectionStops, timelineFor,
   type Motion, type Section, type Settings,
 } from '../shared/timeline'
 
@@ -123,5 +123,21 @@ describe('section stops', () => {
   it('ends a cut page on a section, not just past its heading', () => {
     const r = sectionStops([sec(1040), sec(3440), sec(6040)], 810, 9000, { speed: 700, maxClip: 5 })
     expect(r).toEqual({ stops: [1000], endAt: 3400 })
+  })
+  it('prefers a real section over a row of logos right above it', () => {
+    expect(sectionStops([sec(772, 115), sec(975, 1182), sec(2200)], 810, 9000, s).stops).toEqual([935, 2160])
+    expect(sectionStops([sec(772, 115), sec(1400, 1182)], 810, 9000, s).stops).toEqual([732, 1360])
+  })
+  it('makes a longer video of a long page, unless that is turned off', () => {
+    const page = { height: 20810, sections: [sec(1040), sec(9040), sec(18040)] }
+    const all = timelineFor(DEFAULTS, page, [])
+    expect(all.stops).toEqual([1000, 9000, 18000])
+    expect(all.end).toBe(20000)
+    expect(all.duration).toBeCloseTo(20000 / 700 + 3 * 0.8 + 2, 5)
+    const cut = timelineFor({ ...DEFAULTS, wholePage: false }, page, [])
+    expect(cut.stops).toEqual([1000, 9000])
+    expect(cut.duration).toBeLessThanOrEqual(22.001)
+    // Only a pause on each section needs all of the page.
+    expect(timelineFor({ ...DEFAULTS, pauseMode: 'none' }, page, []).end).toBe(14000)
   })
 })

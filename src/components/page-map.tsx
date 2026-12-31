@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { positionAt, viewOf, type Timeline, type ViewKey } from '../../shared/timeline'
 import type { ViewState } from '../../shared/api'
 import { api } from '@/lib/client'
+import { t } from '@/lib/i18n'
 import { useTime } from '@/lib/player'
 import { cn } from '@/lib/utils'
 
@@ -61,7 +62,7 @@ export function PageMap(p: {
   const cut = p.timeline.end + vh
   return (
     <div
-      ref={box} role="slider" tabIndex={0} aria-label="Page map: the whole page, with the part in view framed. Click to jump there."
+      ref={box} role="slider" tabIndex={0} aria-label={t('Page map: the whole page, with the part in view framed. Click to jump there.')}
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((y / Math.max(1, p.timeline.pageEnd)) * 100)}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}
       className="relative h-full touch-none overflow-hidden rounded-lg border bg-muted outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -72,12 +73,12 @@ export function PageMap(p: {
       <div className="absolute inset-x-0 rounded-sm border-2 border-stop bg-stop/20" style={{ top: 0, height: pct(vh), transform: `translateY(${(y / vh) * 100}%)` }} />
       {cut < height - 1 && (
         <div className="absolute inset-x-0 bottom-0 grid place-items-center bg-background/80 text-center text-xs text-muted-foreground" style={{ top: pct(cut) }}>
-          {(height - cut) / height > 0.08 && 'Not in video'}
+          {(height - cut) / height > 0.08 && t('Not in video')}
         </div>
       )}
       {p.markers.map((m, i) => (
         <div
-          key={m.key} data-pin={m.key} title={`Stop ${i + 1}: drag to move`} className="group absolute inset-x-0 -mt-2 h-4 cursor-ns-resize" style={{ top: pct(m.y) }}
+          key={m.key} data-pin={m.key} title={t('Stop {n}: drag to move', { n: i + 1 })} className="group absolute inset-x-0 -mt-2 h-4 cursor-ns-resize" style={{ top: pct(m.y) }}
         >
           <i className={cn('absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-stop group-hover:h-1', !m.inVideo && 'opacity-40')} />
           <span className={cn('absolute top-0 left-0 grid h-4 min-w-4 place-items-center rounded-r-sm bg-stop px-1 text-[10px] leading-none font-semibold text-stop-foreground', !m.inVideo && 'opacity-50', p.selected === m.key && 'ring-2 ring-foreground')}>{i + 1}</span>

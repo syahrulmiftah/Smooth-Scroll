@@ -1,0 +1,99 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { queue } from '../server/queue'
+import { DEFAULTS } from '../shared/timeline'
+import { openUi, type Ui } from './ui-kit'
+
+let ui: Ui
+beforeAll(async () => { ui = await openUi(4395) })
+afterAll(() => ui.close())
+
+/** What is left of a laptop's screen in a window, a small laptop at 125%, and a large screen. */
+const SIZES = [[1280, 640], [1366, 680], [1024, 560], [1536, 785], [1920, 945]]
+/** Nothing may scroll or be cut off, in any size and either language. */
+const fits = async (screen: string) => {
+  const wrong: string[] = []
+  for (const lang of ['English', 'Bahasa Indonesia']) {
+    await ui.page.$eval(`[role=radio][aria-label="${lang}"]`, (b) => (b as HTMLElement).click())
+    for (const [width, height] of SIZES) {
+      await ui.page.setViewport({ width, height })
+      await new Promise((r) => setTimeout(r, 120))
+      wrong.push(...(await ui.misfits()).map((x) => `${screen}, ${width}×${height}, ${lang}: ${x}`))
+    }
+  }
+  await ui.page.$eval('[role=radio][aria-label="English"]', (b) => (b as HTMLElement).click())
+  await ui.page.setViewport({ width: 1366, height: 680 })
+  expect(wrong).toEqual([])
+}
+
+describe('everything fits without scrolling', () => {
+  it('before a page is loaded, and with an error', async () => {
+    await fits('empty')
+    await ui.page.locator('input[aria-label="Website link"]').fill('not a site')
+    await ui.click('Load')
+    await ui.until('look like a web address')
+    await fits('error')
+  }, 60000)
+
+  it('with a page and as many stops as there can be', async () => {
+    await ui.load('semantic')
+    await fits('sections')
+    await ui.click('Evenly')
+    await fits('evenly')
+    await ui.click('Your own spots')
+    await fits('no stops yet')
+    await ui.click('Start from the section tops')
+    for (let i = 0; i < 8; i++) await ui.click('New frame stop')
+    expect(await ui.stops()).toHaveLength(12)
+    await fits('12 stops')
+    await ui.tab('Extras')
+    await ui.click('A short clip of each section')
+    await fits('extras')
+  }, 90000)
+
+  it('with every field of the format open', async () => {
+    await ui.tab('Format')
+    await ui.click('Custom width')
+    await ui.click('Custom size')
+    await ui.page.locator('input[aria-label="Height"]').fill('9999')
+    await ui.page.keyboard.press('Enter')
+    await ui.until('Will be made as')
+    await fits('format')
+  }, 60000)
+
+  it('with a list of links', async () => {
+    await ui.tab('Many websites')
+    await ui.page.locator('textarea').fill(Array.from({ length: 60 }, (_, i) => `site-${i}.com`).join('\n'))
+    await fits('links')
+    await ui.tab('Format')
+    await ui.page.locator('input[aria-label="Other widths"]').fill('360 1024 1280')
+    await ui.page.keyboard.press('Enter')
+    await ui.until('1280 px')
+    await fits('links, format')
+    await ui.tab('Extras')
+    await fits('links, extras')
+  }, 60000)
+
+  it('with a long queue, which turns into pages', async () => {
+    queue.add(Array.from({ length: 30 }, (_, i) => ({ url: `https://site-${i + 1}.framer.website/a/very/long/address/that/goes/on/${'and-on-'.repeat(12)}`, settings: { ...DEFAULTS, clips: true, pictures: 'png' as const } })))
+    queue.items[1].state = { status: 'error', progress: 0, error: 'The site refused to show this page (error 403). It may need a login or block automated browsers.' }
+    queue.items[2] = Object.assign(queue.items[2], { batch: '2026-12-31 10.42', name: 'site', duration: 12, state: { status: 'done', progress: 1, bytes: 5e6 } })
+    await ui.page.reload()
+    await ui.tab('Queue')
+    await fits('queue')
+    const first = await ui.page.$eval('ol[aria-label=Videos] li p', (e) => e.textContent)
+    await ui.click('Next page')
+    expect(await ui.page.$eval('ol[aria-label=Videos] li p', (e) => e.textContent)).not.toBe(first)
+    queue.clear('all')
+    await ui.page.reload()
+    await ui.tab('Queue')
+    await fits('empty queue')
+    await ui.press('Use with an AI')
+    await ui.page.waitForSelector('pre')
+    for (const [width, height] of SIZES) {
+      await ui.page.setViewport({ width, height })
+      const box = await ui.page.$eval('[role=dialog]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })
+      expect(box, `${width}×${height}`).toBe(true)
+    }
+    expect(ui.problems.filter((p) => !/400|404|favicon/.test(p))).toEqual([])
+  }, 90000)
+})

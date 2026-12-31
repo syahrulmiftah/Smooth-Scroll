@@ -2,7 +2,9 @@
 
 Turns any public web page into a smooth scrolling MP4, on your own computer.
 Nothing is uploaded: the page is opened in a private headless Chrome, recorded
-frame by frame, and saved as a file.
+frame by frame, and saved as a file. In English and Indonesian.
+
+[Bahasa Indonesia](#bahasa-indonesia)
 
 **Windows only** for now (built and tested on Windows 11).
 
@@ -23,28 +25,50 @@ Start it from the desktop or the Start menu. To remove it, go to Windows
 
 ## Use
 
+The app has three screens. You set videos up on the first two, and make them on the
+third.
+
+### One website
+
 1. Paste a link and press **Load**. The sections, page map and timeline show up
    first; a live preview follows a few seconds later.
-2. Choose the motion and speed.
-3. Under **Pauses**, pick **Each section** to stop where each section begins.
+2. Choose the motion and speed on the left.
+3. The video pauses where each section begins. Long pages make longer videos; turn
+   off **Show every section** to cut them. Other choices are under **Pauses**.
    Drag a marker on the page map to move a stop. That turns the suggestions into
    your own stops, which you can add, remove and fine-tune.
-4. Under **Screen**, choose whether the site is laid out for a phone, a tablet, a
-   computer, or a width of your own.
-5. Under **Format**, choose the size of the video, or **Custom size** for your own
-   width and height.
-6. Press **Make video**. It is saved in **Videos\Website Scroll Videos**. If you’re
-   in another window, Windows tells you when it’s ready.
+4. Under **Format**, choose whether the site is laid out for a phone, a tablet, a
+   computer, or a width of your own, and the size of the video.
+5. Under **Extras**, choose whether each section is also saved as a short clip, and
+   as a PNG or JPG picture.
+6. Press **Add to the queue**. The video keeps these settings, so you can go on to
+   the next format or website right away.
 
 **Curve strength** bends the motion curve: 0% is a constant speed, 100% is the
 standard curve, 200% starts and stops much softer with a faster middle.
 
-### Many websites at once
+### Many websites
 
-Open **Many websites**, paste a list of links and choose the screens: phone, tablet,
-computer, or any widths you type. Every link is recorded once for each screen, one
-after the other. A link that fails doesn’t stop the rest, and you can try the failed
-ones again. Up to 200 videos per list.
+Paste a list of links and choose the screens: phone, tablet, computer, or any widths
+you type. Every link is added to the queue once for each screen, all with the same
+settings.
+
+### Queue
+
+Press **Render** to make everything in the queue, one video after the other. You can
+keep setting up more videos meanwhile; they join in. A video that is still waiting can
+be changed with the pencil. A link that fails doesn’t stop the rest, and you can try
+the failed ones again. The queue is remembered when you close the app.
+
+Every render gets a folder of its own in **Videos\Website Scroll Videos**:
+
+```text
+2026-12-31 10.42\
+  example.com-scroll-1080p-60fps.mp4
+  example.com-scroll-1080p-60fps\
+    clips\      01-welcome.mp4, 02-our-work.mp4, …
+    pictures\   01-welcome.png, 02-our-work.png, …
+```
 
 ### Let an AI do it
 
@@ -67,6 +91,8 @@ recording happens on your computer, and the app’s window doesn’t have to be 
   custom WebGL sites) can't be scrolled by this app.
 - Videos are made frame by frame, so a slow computer takes longer but never
   makes a choppy video.
+- The window is made for a laptop: nothing scrolls, and everything shrinks along with
+  a smaller window.
 - Settings are remembered. Temporary files are cleared an hour after use and at
   every start.
 
@@ -80,10 +106,11 @@ recording happens on your computer, and the app’s window doesn’t have to be 
 | `server/chrome.ts` | Opens pages and draws single frames. |
 | `server/record.ts` | Measures pages, records the preview and the video. |
 | `server/tools.ts` | Downloads Chrome and ffmpeg the first time. |
-| `server/bulk.ts` | Makes many videos, one after the other. |
+| `server/queue.ts` | The queue: makes the videos one after the other, with their clips and pictures. |
 | `server/mcp.ts` | Lets an AI app make videos (MCP). |
 | `desktop/` | The desktop app’s window, saving and notifications (Electron). |
 | `src/` | The interface (React, Tailwind, shadcn). |
+| `src/lib/indonesian.ts` | Every text in Indonesian. |
 
 ```powershell
 npm test
@@ -114,6 +141,22 @@ The install downloads ffmpeg, and the first start downloads headless Chrome
 
 This way the interface runs in your browser. `npm run desktop` opens it as the
 desktop app, and `npm run installer` makes the installer in `release/`.
+
+## Bahasa Indonesia
+
+Aplikasi ini mengubah halaman website menjadi video MP4 yang discroll dengan halus.
+Semuanya dibuat di komputer kamu sendiri. Bahasanya mengikuti Windows, dan bisa diganti
+dengan tombol **EN / ID** di kanan atas.
+
+1. Unduh dan buka [file instalasinya](https://github.com/syahrulmiftah/Smooth-Scroll/releases/latest/download/Website-Scroll-Video-Setup.exe).
+   Kalau Windows memberi peringatan, pilih **Info selengkapnya**, lalu **Tetap jalankan**.
+2. Di **Satu website**, tempel link lalu tekan **Buka**. Atur gerakan, jeda, dan format.
+3. Di **Ekstra**, tiap bagian halaman bisa disimpan juga sebagai klip pendek dan
+   gambar PNG atau JPG.
+4. Tekan **Tambah ke antrean**, lalu lanjut ke website berikutnya. Untuk banyak link
+   sekaligus, pakai **Banyak website**.
+5. Di **Antrean**, tekan **Render**. Hasilnya ada di folder
+   **Video\Website Scroll Videos**.
 
 ## Safety
 

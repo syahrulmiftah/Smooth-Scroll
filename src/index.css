@@ -138,3 +138,9 @@
 /* Loading screens */
 @keyframes glide { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
 @keyframes scan { from { transform: translateY(-60%) } to { transform: translateY(150%) } }
+
+/* Everything fits in one screen, like an app. Rem sizes shrink along on screens
+   smaller than 1280 × 640, which is what is left of a small laptop's screen. */
+html { font-size: clamp(9px, min(1.25vw, 2.5dvh), 16px) }
+body { overflow: hidden }
+@utility panel { min-height: 0; overflow-y: auto; scrollbar-width: thin }

@@ -32,7 +32,7 @@ export interface PageState {
 }
 
 export interface JobState {
-  status: 'waiting' | 'opening' | 'recording' | 'finishing' | 'done' | 'cancelled' | 'error'
+  status: 'waiting' | 'opening' | 'recording' | 'finishing' | 'done' | 'error'
   progress: number
   secondsLeft?: number
   frame?: number

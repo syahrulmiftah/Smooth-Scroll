@@ -7,13 +7,13 @@ let site: Awaited<ReturnType<typeof servePages>>
 beforeAll(async () => void (site = await servePages()))
 afterAll(() => site.close())
 
-const PAGES = ['semantic', 'divs', 'headings', 'lazy', 'pinned', 'inner', 'snap', 'reveal', 'nested', 'layers', 'opening']
+const PAGES = ['semantic', 'divs', 'headings', 'lazy', 'pinned', 'inner', 'snap', 'reveal', 'nested', 'layers', 'opening', 'framer']
 const ASPECTS: Aspect[] = ['16x9', '1x1', '9x16']
 
 // The answer key: elements labelled by hand, measured without using the detector.
 const TRUTH = `(() => {
   const st = document.createElement('style'); st.id = 'still'
-  st.textContent = '*{transform:none!important;transition:none!important;animation:none!important}'
+  st.textContent = '*{transform:none!important;transition:none!important;animation:none!important}[data-sticky]{position:relative!important;inset:auto!important}'
   document.head.append(st)
   const box = __ws.scroller === document.scrollingElement ? 0 : __ws.scroller.getBoundingClientRect().top
   const out = [...document.querySelectorAll('[data-s]')].map(e => Math.round(e.getBoundingClientRect().top - box + __ws.scroller.scrollTop))
@@ -50,6 +50,8 @@ describe.each(ASPECTS)('%s', (aspect) => {
         expect(v.clear, `${where}, covered`).toBe(true)
         expect(v.top, where).toBeLessThan(viewHeight * 0.55)
         expect(await tab.run<number>('Math.round(__ws.y())')).toBe(y)
+        // A scene that builds up is far enough along for its text to stand out.
+        if (await tab.run(`document.querySelectorAll('[data-s]')[${i}].matches('[data-scene]')`)) expect(await tab.run<number>('window.grown'), where).toBeGreaterThan(0.7)
       }
       console.log(`${aspect} ${name}: sections ${found.join(' ')} | stops ${stops.join(' ')} | end ${max}`)
     } finally {

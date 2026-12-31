@@ -8,7 +8,8 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   open: (name) => ipcRenderer.send('open', name),
   show: (name) => ipcRenderer.send('show', name),
-  folder: () => ipcRenderer.send('folder'),
+  folder: (name) => ipcRenderer.send('folder', name),
+  language: (lang) => ipcRenderer.send('language', lang),
   notify: (title, text) => ipcRenderer.send('notify', title, text),
   busy: (progress) => ipcRenderer.send('busy', progress),
 })
