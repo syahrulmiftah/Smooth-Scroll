@@ -44,6 +44,7 @@ if (process.argv.includes('--installer')) {
       nsis: {
         oneClick: true, packElevateHelper: false, perMachine: false, createDesktopShortcut: 'always', createStartMenuShortcut: true, runAfterFinish: true,
         deleteAppDataOnUninstall: true, artifactName: 'Website-Scroll-Video-Setup.${ext}',
+        include: 'desktop/installer.nsh',
       },
     },
   })
