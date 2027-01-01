@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULTS } from '../shared/timeline'
@@ -14,8 +14,10 @@ describe('extras', () => {
     await start()
     const { items: [v] } = await finish()
     expect(v.state.error).toBeUndefined()
-    expect(files(v.batch!)).toEqual([v.name, `${v.name}.mp4`])
-    const inside = path.join(folder, v.batch!, v.name!)
+    expect(files(v.batch!)).toEqual(['127.0.0.1-semantic'])
+    const inside = path.join(folder, v.batch!, '127.0.0.1-semantic')
+    expect(readdirSync(inside).sort()).toEqual([`${v.name}.mp4`, 'clips', 'pictures'])
+    expect(v.file).toBe(path.join(inside, `${v.name}.mp4`))
     const clips = readdirSync(path.join(inside, 'clips'))
     const pictures = readdirSync(path.join(inside, 'pictures'))
     expect(v.shots).toBe(6)
@@ -38,7 +40,26 @@ describe('extras', () => {
       expect(+same.match(/average:([\d.]+|inf)/)![1].replace('inf', '99'), c).toBeGreaterThan(30)
     }
     // Together the clips are the whole video, no frame missing and none twice.
-    expect(total).toBe(frames(await ffmpeg(['-i', `${inside}.mp4`, '-f', 'null', '-'])))
+    expect(total).toBe(frames(await ffmpeg(['-i', v.file!, '-f', 'null', '-'])))
+    await ask('/api/queue?what=all', 'DELETE')
+  }, 120000)
+
+  it('keeps sizes of a page apart, and has a picture of a page without pauses', async () => {
+    const settings = { ...DEFAULTS, fps: 30, speed: 4000, still: 0.2, pauseLength: 0.1, clips: true, pictures: 'jpg', format: 'custom', videoWidth: 400, videoHeight: 600 }
+    await links({ links: `${site.base}/phone.html`, screens: [390, 600], settings })
+    await links({ links: `${site.base}/short.html`, screens: [390], settings })
+    await links({ links: `${site.base}/short.html`, screens: [390], settings: { ...settings, pauseMode: 'none' } })
+    await start()
+    const { items } = await finish()
+    expect(items.map((i) => i.state.error)).toEqual([undefined, undefined, undefined, undefined])
+    // Without pauses there are no extras, so that video needs no folder.
+    expect(files(items[0].batch!)).toEqual(['127.0.0.1-phone', '127.0.0.1-short', '127.0.0.1-short-scroll-400x600-screen390-30fps.mp4'])
+    const [a, b] = ['400x600-screen390-30fps', '400x600-screen600-30fps']
+    const inside = (name: string) => readdirSync(path.join(folder, items[0].batch!, name)).sort()
+    expect(inside('127.0.0.1-phone')).toEqual([`127.0.0.1-phone-scroll-${a}.mp4`, `127.0.0.1-phone-scroll-${b}.mp4`, `clips-${a}`, `clips-${b}`, `pictures-${a}`, `pictures-${b}`])
+    expect(inside('127.0.0.1-short')).toEqual([`127.0.0.1-short-scroll-${a}.mp4`, 'pictures'])
+    expect(inside('127.0.0.1-short/pictures').length).toBe(1)
+    for (const i of items) expect(existsSync(i.file!)).toBe(true)
     await ask('/api/queue?what=all', 'DELETE')
   }, 120000)
 })

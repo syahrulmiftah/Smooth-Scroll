@@ -33,9 +33,12 @@ export interface QueueItem {
   state: JobState
   /** Seconds of video. Not known yet for a page nobody has looked at. */
   duration?: number
-  /** The folder of its batch, inside the folder with all videos. */
+  /** The name of its batch's folder. */
   batch?: string
-  /** File name without ".mp4". Also the name of the folder with clips and pictures. */
+  /** Once it's made: that folder and the video, with their whole path. New videos may go elsewhere by now. */
+  folder?: string
+  file?: string
+  /** File name without ".mp4". */
   name?: string
   /** How many sections were saved on their own. */
   shots?: number
@@ -44,7 +47,7 @@ export interface QueueItem {
 }
 
 export interface QueueState {
-  /** Where all batches are saved. */
+  /** Where new batches are saved. */
   folder: string
   running: boolean
   /** The item being made. */

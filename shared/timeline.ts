@@ -381,9 +381,8 @@ export interface Shot {
 /** A long way to a section would make a long clip. It starts this many seconds before the section at most. */
 const LONGEST_APPROACH = 3
 
-/** One for every place the video rests: the top, each pause and the end. Without pauses there are none. */
+/** One for every place the video rests: the top, each pause and the end. */
 export function shotsOf(tl: Timeline, fps: number, sections: Section[]): Shot[] {
-  if (!tl.stops.length) return []
   const at = (t: number) => Math.round(t * fps)
   const label = (y: number) =>
     (sections.find((x) => Math.abs(Math.round(x.stop) - y) <= 1) ?? sections.filter((x) => x.top <= y + 300).at(-1))?.label ?? ''

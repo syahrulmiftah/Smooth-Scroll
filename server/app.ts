@@ -8,8 +8,7 @@ import { DEFAULTS, FORMATS, LIMITS, shapeOf, viewOf, type Settings, type ViewKey
 import { MAX_QUEUE, settingsFor, splitLinks } from '../shared/queue'
 import { queue, type Order } from './queue'
 import { ROOT } from './chrome'
-import { saveFolder } from './save'
-import { openPage, pages } from './sessions'
+import { explain, openPage, pages } from './sessions'
 import { getTools, setup } from './tools'
 
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/
@@ -165,7 +164,12 @@ app.post('/api/queue/links', async (c) => {
 app.get('/api/queue', (c) => c.json(queue.state()))
 app.get('/api/queue/live.jpg', (c) => picture(c, queue.live))
 app.post('/api/queue/start', async (c) => {
-  queue.start((await readJson(c)).again === true)
+  const { again } = await readJson(c)
+  try {
+    queue.start(again === true)
+  } catch (e) {
+    return c.json({ error: explain(e) }, 409)
+  }
   return c.json(queue.state())
 })
 app.post('/api/queue/stop', (c) => {
@@ -182,7 +186,7 @@ app.delete('/api/queue/:id', (c) => {
 })
 app.get('/api/queue/:id/file', (c) => {
   const i = queue.items.find((x) => x.id === c.req.param('id'))
-  return i?.name && i.batch ? send(c, path.join(saveFolder(), i.batch, `${i.name}.mp4`), 'video/mp4') : c.json({ error: 'Not found' }, 404)
+  return i?.file ? send(c, i.file, 'video/mp4') : c.json({ error: 'Not found' }, 404)
 })
 
 /* The built interface */

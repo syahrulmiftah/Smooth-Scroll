@@ -74,12 +74,32 @@ describe('everything fits without scrolling', () => {
   }, 60000)
 
   it('with a long queue, which turns into pages', async () => {
+    // The desktop app has a few more buttons.
+    await ui.page.evaluateOnNewDocument(() => {
+      const w = window as unknown as { asked: unknown[]; desktop: object }
+      w.asked = []
+      const hear = (name: string) => (x: unknown) => { w.asked.push([name, x]) }
+      w.desktop = {
+        onSaved: () => () => {}, open: hear('open'), show: hear('show'), folder: hear('folder'), language: () => {}, notify: () => {}, busy: () => {},
+        chooseFolder: async () => (w.asked.push(['choose']) === 1 ? { folder: 'D:\\New' } : { error: 'Nothing can be saved in E:\\. Check that its drive is connected, or choose another folder.' }),
+      }
+    })
     queue.add(Array.from({ length: 30 }, (_, i) => ({ url: `https://site-${i + 1}.framer.website/a/very/long/address/that/goes/on/${'and-on-'.repeat(12)}`, settings: { ...DEFAULTS, clips: true, pictures: 'png' as const } })))
     queue.items[1].state = { status: 'error', progress: 0, error: 'The site refused to show this page (error 403). It may need a login or block automated browsers.' }
-    queue.items[2] = Object.assign(queue.items[2], { batch: '2026-12-31 10.42', name: 'site', duration: 12, state: { status: 'done', progress: 1, bytes: 5e6 } })
+    queue.items[2] = Object.assign(queue.items[2], { batch: '2026-12-31 10.42', folder: 'C:\\Videos\\2026-12-31 10.42', file: 'C:\\Videos\\2026-12-31 10.42\\site.mp4', name: 'site', duration: 12, state: { status: 'done', progress: 1, bytes: 5e6 } })
     await ui.page.reload()
     await ui.tab('Queue')
     await fits('queue')
+    await ui.press('Change folder')
+    await ui.until('New videos will go to D:')
+    await ui.press('Change folder')
+    await ui.until('Nothing can be saved in E:')
+    await ui.press('Open folder')
+    await ui.click('Open site')
+    await ui.click('Show site in its folder')
+    expect(await ui.page.evaluate(() => (window as unknown as { asked: unknown[] }).asked)).toEqual([
+      ['choose'], ['choose'], ['folder', 'C:\\Videos\\2026-12-31 10.42'], ['open', 'C:\\Videos\\2026-12-31 10.42\\site.mp4'], ['show', 'C:\\Videos\\2026-12-31 10.42\\site.mp4'],
+    ])
     const first = await ui.page.$eval('ol[aria-label=Videos] li p', (e) => e.textContent)
     await ui.click('Next page')
     expect(await ui.page.$eval('ol[aria-label=Videos] li p', (e) => e.textContent)).not.toBe(first)

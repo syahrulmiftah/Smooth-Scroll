@@ -33,7 +33,7 @@ export default function App() {
   useEffect(() => desktop?.busy(queue.progress), [queue.progress])
   useEffect(() => desktop?.onSaved((s) => {
     if (s.error) toast.error(translate(s.error))
-    else toast.success(t('Picture saved'), { description: s.folder, action: { label: t('Show'), onClick: () => desktop?.show(s.name) } })
+    else toast.success(t('Picture saved'), { description: s.folder, action: { label: t('Show'), onClick: () => desktop?.show(s.file) } })
   }), [])
 
   const { now } = queue

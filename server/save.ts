@@ -1,26 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
-import os from 'node:os'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { shapeOf, type Settings } from '../shared/timeline'
 import { PageError } from './chrome'
-
-/** The Videos folder can be moved to another drive or into OneDrive. Windows knows where it is. */
-function videos() {
-  try {
-    const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders'
-    const out = execFileSync('reg', ['query', key, '/v', 'My Video'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
-    const found = /REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m.exec(out)?.[1].replace(/%([^%]+)%/g, (all, name: string) => process.env[name] ?? all)
-    if (found && existsSync(found)) return found
-  } catch {
-    // Then it's in the usual place.
-  }
-  return path.join(os.homedir(), 'Videos')
-}
-
-let folder = ''
-/** Where finished videos go. The desktop app passes its own folder on. */
-export const saveFolder = () => (folder ||= process.env.SCROLL_SAVE || path.join(videos(), 'Website Scroll Videos'))
 
 /** Only letters and numbers, with dashes in between. */
 const words = (text: string, most: number) => text.normalize().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-/, '').slice(0, most).replace(/-$/, '')
@@ -28,45 +9,85 @@ const words = (text: string, most: number) => text.normalize().replace(/[^\p{L}\
 /** "03-pricing-plans", for the clip and the picture of a section. */
 export const shotName = (i: number, label: string) => [String(i + 1).padStart(2, '0'), words(label.toLowerCase(), 30)].filter(Boolean).join('-')
 
-/** Without the ".mp4". */
-export function videoName(url: string, s: Settings) {
-  const { width, height } = shapeOf(s)
+function partsOf(url: string) {
   const u = new URL(url)
   // Pages of the same site need names of their own.
   let where = ''
   try { where = decodeURIComponent(u.pathname) } catch { where = u.pathname }
   where = words(where.replace(/\.\w{2,5}$/, ''), 40)
-  const kind = (s.format === 'custom' ? `${width}x${height}` : s.format) + (s.screen === 1440 ? '' : `-screen${s.screen}`)
-  return `${u.hostname.replace(/^www\./, '')}${where && `-${where}`}-scroll-${kind}-${s.fps}fps`
+  return { host: u.hostname.replace(/^www\./, '').replace(/\.$/, ''), where: where && `-${where}` }
+}
+/** "example.com-pricing": the page's part of its file names. */
+export const pageName = (url: string) => { const { host, where } = partsOf(url); return host + where }
+
+/** Services that give every site an address of theirs. There the first part is the name. */
+const SERVICES = /\.(framer\.(website|app|ai|media|photos|wiki)|webflow\.io|vercel\.app|netlify\.app|github\.io|pages\.dev|web\.app|myshopify\.com|wordpress\.com|squarespace\.com|carrd\.co|notion\.site)$/
+const ENDINGS = /\.(co|com|org|net|ac|go|gov|or|web|my|sch)\.[a-z]{2}$|\.[a-z][a-z0-9-]+$/
+/** "example-pricing": short, for the folder of a page. */
+export function siteName(url: string) {
+  const { host, where } = partsOf(url)
+  const name = host.replace(SERVICES.test(host) ? SERVICES : ENDINGS, '') + where
+  // Windows keeps a few names for itself.
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name) ? `${name}_` : name
 }
 
+/** "9x16-screen390-60fps" */
+export function kindOf(s: Settings) {
+  const { width, height } = shapeOf(s)
+  return `${s.format === 'custom' ? `${width}x${height}` : s.format}${s.screen === 1440 ? '' : `-screen${s.screen}`}-${s.fps}fps`
+}
+/** Without the ".mp4". */
+export const videoName = (url: string, s: Settings) => `${pageName(url)}-scroll-${kindOf(s)}`
+
 /** A folder for everything that is made in one go, named after the moment it began. */
-export function batchName(now = new Date()) {
+export function batchName(root: string, now = new Date()) {
   const two = (n: number) => String(n).padStart(2, '0')
   const name = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}`
   for (let i = 1; ; i++) {
     const free = i === 1 ? name : `${name} (${i})`
-    if (!existsSync(path.join(saveFolder(), free))) return free
+    if (!existsSync(path.join(root, free))) return free
   }
 }
 
+/** example.com and example.org are both "example". The second one gets its whole name. */
+function folderFor(batch: string, url: string) {
+  const short = path.join(batch, siteName(url))
+  const page = `${pageName(url)}-scroll-`
+  const other = existsSync(short) && readdirSync(short).some((f) => f.endsWith('.mp4') && !f.startsWith(page))
+  return other ? path.join(batch, pageName(url)) : short
+}
+
+const PARTS = ['clips', 'pictures']
 /**
- * Copies a finished video into the folder of its batch. What was made along with it
- * goes into a folder of the same name. Returns that name, "name (2)" if it was taken.
+ * Copies a finished video into the folder of its batch, and returns where it went. A video
+ * with extras gets a folder for its page, which holds the clips and pictures too. If that page
+ * is made in several sizes, those say which size they belong to.
  */
-export function keep(video: string, extras: string | null, batch: string, name: string) {
-  const to = path.join(saveFolder(), batch)
-  let free = name
-  for (let i = 2; existsSync(path.join(to, `${free}.mp4`)) || existsSync(path.join(to, free)); i++) free = `${name} (${i})`
-  const target = path.join(to, free)
+export function keep(video: string, extras: string | null, batch: string, url: string, s: Settings, several = false) {
+  const to = extras ? folderFor(batch, url) : batch
+  const base = videoName(url, s)
+  let name = base
+  let size = several ? `-${kindOf(s)}` : ''
+  const places = () => [`${name}.mp4`, ...(extras ? PARTS.map((p) => p + size) : [])].map((f) => path.join(to, f))
+  const taken = () => places().some((f) => existsSync(f))
+  if (taken()) size = `-${kindOf(s)}`
+  for (let i = 2; taken(); i++) {
+    name = `${base} (${i})`
+    size = `-${kindOf(s)} (${i})`
+  }
+  const [file, ...parts] = places()
   try {
     mkdirSync(to, { recursive: true })
-    if (extras) cpSync(extras, target, { recursive: true })
-    cpSync(video, `${target}.mp4`)
-    return free
+    for (const [i, part] of parts.entries()) {
+      const from = path.join(extras!, PARTS[i])
+      if (existsSync(from)) cpSync(from, part, { recursive: true })
+    }
+    cpSync(video, file)
+    return { name, file }
   } catch {
-    // Half a video is worse than none. Nothing had this name before.
-    for (const f of [target, `${target}.mp4`]) try { rmSync(f, { recursive: true, force: true }) } catch { /* Then it stays. */ }
-    throw new PageError(`The video couldn’t be saved in ${to}. Is the disk full, or the folder protected?`)
+    // Half a video is worse than none. Nothing had these names before.
+    for (const f of [file, ...parts]) try { rmSync(f, { recursive: true, force: true }) } catch { /* Then it stays. */ }
+    try { if (extras) rmdirSync(to) } catch { /* Something else is in it. */ }
+    throw new PageError(`The video couldn’t be saved in ${batch}. Is the disk full, or the folder protected?`)
   }
 }

@@ -7,7 +7,8 @@ import { MAX_OWN_STOPS, shapeOf, shotsOf, timelineFor, type Section, type Settin
 import { LostFrame, PageError } from './chrome'
 import { cut } from './encode'
 import { renderVideo, scout } from './record'
-import { batchName, keep, saveFolder, shotName, videoName } from './save'
+import { saveFolder, tryFolder } from './folder'
+import { batchName, keep, pageName, shotName } from './save'
 import { explain, rendering, TMP } from './sessions'
 
 /** What is known about a page that was opened before, so it doesn't have to be measured again. */
@@ -17,6 +18,8 @@ type Item = QueueItem & { page?: Measured }
 
 /** After this long, the page may have changed. */
 const FRESH = 3600_000
+/** Without pauses, there are no sections to tell apart. */
+const wantsExtras = (s: Settings) => s.pauseMode !== 'none' && (s.clips || s.pictures !== 'none')
 const WAITING: JobState = { status: 'waiting', progress: 0 }
 
 /** Videos to be made, one after the other. One that fails doesn't stop the rest. */
@@ -26,6 +29,8 @@ export class Queue {
   live?: Buffer
   running = false
   private at: Item | null = null
+  /** The folder with all batches, as it was when this run began. */
+  private root = ''
   private batch = ''
   private stopping = new AbortController()
   /** Stops only the video that is being made. */
@@ -45,6 +50,13 @@ export class Queue {
       // A video that was being made when the app closed starts again.
       this.items = saved.filter((i) => i.id && i.url && i.settings)
         .map((i) => (i.state.status === 'done' || i.state.status === 'error' ? i : { ...i, state: { ...WAITING } }))
+      // Made before the folder could be chosen, when a video was always next to its extras.
+      const old = this.items.filter((i) => i.state.status === 'done' && !i.file && i.batch && i.name)
+      for (const i of old) {
+        i.folder = path.join(saveFolder(), i.batch!)
+        i.file = path.join(i.folder, `${i.name}.mp4`)
+      }
+      if (old.length) this.save()
     } catch {
       // The first time there is none.
     }
@@ -98,12 +110,18 @@ export class Queue {
     this.tell()
   }
 
-  /** Makes everything that is waiting, also what is added meanwhile. */
+  /** Makes everything that is waiting, also what is added meanwhile. Throws if nothing can be saved. */
   start(again = false) {
     if (again) for (const i of this.items) if (i.state.status === 'error') i.state = { ...WAITING }
     if (this.running || !this.next()) return
+    this.root = saveFolder()
+    try {
+      tryFolder(this.root)
+    } catch {
+      throw new PageError(`Nothing can be saved in ${this.root}. Check that its drive is connected, or choose another folder.`)
+    }
     this.running = true
-    this.batch = batchName()
+    this.batch = batchName(this.root)
     // Going on after a stop or a failure adds to the folder it began with.
     for (const i of this.items) if (i.state.status === 'waiting') i.batch ??= this.batch
     this.took = []
@@ -173,10 +191,12 @@ export class Queue {
     const timeline = timelineFor(s, page, item.own)
     item.duration = timeline.duration
 
-    // Each section on its own, out of the same recording.
-    const shots = s.clips || s.pictures !== 'none' ? shotsOf(timeline, s.fps, page.sections) : []
+    // Each section on its own, out of the same recording. A page too short for pauses
+    // has pictures of its top and its end, but a clip would be the whole video again.
+    const paused = timeline.stops.length > 0
+    const shots = wantsExtras(s) ? shotsOf(timeline, s.fps, page.sections) : []
     const named = shots.map((x, i) => ({ ...x, name: shotName(i, x.label) }))
-    const clips = s.clips ? named.filter((x) => x.to - x.from >= s.fps * 0.3) : []
+    const clips = s.clips && paused ? named.filter((x) => x.to - x.from >= s.fps * 0.3) : []
     const photos = new Map(s.pictures === 'none' ? [] : named.map((x) => [x.to - 1, path.join(extras, 'pictures', `${x.name}.${s.pictures}`)]))
     if (clips.length) mkdirSync(path.join(extras, 'clips'), { recursive: true })
     if (photos.size) mkdirSync(path.join(extras, 'pictures'), { recursive: true })
@@ -197,8 +217,10 @@ export class Queue {
     signal.throwIfAborted()
     const { size: bytes } = statSync(file)
     item.batch ??= this.batch
-    item.name = keep(file, shots.length ? extras : null, item.batch, videoName(item.url, s))
-    item.shots = shots.length || undefined
+    const folder = path.join(this.root, item.batch)
+    const several = this.items.some((i) => i !== item && (i.folder ?? path.join(this.root, i.batch ?? this.batch)) === folder && wantsExtras(i.settings) && pageName(i.url) === pageName(item.url))
+    Object.assign(item, { folder, ...keep(file, wantsExtras(s) ? extras : null, folder, item.url, s, several) })
+    item.shots = paused && shots.length ? shots.length : undefined
     this.set(item, { status: 'done', progress: 1, bytes, frames: item.state.frames })
   }
 

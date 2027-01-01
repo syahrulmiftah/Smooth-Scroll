@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { openQueue } from './queue-kit'
@@ -6,7 +6,8 @@ import { settingsFor, splitLinks } from '../shared/queue'
 import { buildTimeline, DEFAULTS, shapeOf, shotsOf, type Section } from '../shared/timeline'
 
 const { Queue } = await import('../server/queue')
-const { shotName, videoName } = await import('../server/save')
+const { keep, shotName, siteName, videoName } = await import('../server/save')
+const { chooseFolder, isSaved, saveFolder } = await import('../server/folder')
 const { site, folder, ask, links, start, until, finish, files, ffmpeg } = await openQueue('queue videos')
 const quick = { ...DEFAULTS, fps: 30, speed: 2000, still: 0, maxClip: 5, format: 'custom', videoWidth: 400, videoHeight: 600 }
 
@@ -25,6 +26,7 @@ describe('names and shapes', () => {
     expect(videoName('https://www.a.com/', DEFAULTS)).toBe('a.com-scroll-1080p-60fps')
     expect(videoName('https://a.com/Blog/My%20post.html?x=1', DEFAULTS)).toBe('a.com-Blog-My-post-scroll-1080p-60fps')
     expect(videoName('https://a.com/..%2f..%5cx%zz', DEFAULTS)).not.toMatch(/[\\/%]/)
+    expect(['https://alderco.framer.website/', 'https://www.example.co.id/Our%20work.html', 'https://blog.example.com', 'http://127.0.0.1:80/', 'https://nul.com'].map(siteName)).toEqual(['alderco', 'example-Our-work', 'blog.example', '127.0.0.1', 'nul_'])
     expect(shotName(2, 'What’s new? / Harga & Paket:')).toBe('03-what-s-new-harga-paket')
     expect(shotName(9, ' … ')).toBe('10')
   })
@@ -37,9 +39,65 @@ describe('names and shapes', () => {
     expect(shots.map((x) => x.label)).toEqual(['Hero', 'Work', 'Prices', 'Footer'])
     // The long way to the prices is cut to its last three seconds.
     expect(shots.map((x) => (x.to - x.from) / 30)).toEqual([1, 1.5, 3.5, 1.6])
-    expect(shotsOf(buildTimeline(s, 9600, []), 30, all)).toEqual([])
+    // A page without pauses still has its top and its end, and one that doesn't scroll just the top.
+    expect(shotsOf(buildTimeline(s, 9600, []), 30, all).map((x) => x.label)).toEqual(['Hero', 'Footer'])
+    expect(shotsOf(buildTimeline(s, 0, []), 30, all.slice(0, 1))).toEqual([{ label: 'Hero', from: 0, to: 30 }])
     // Without a still at the top there is a picture of it, but nothing to make a clip of.
     expect(shotsOf(buildTimeline({ ...s, still: 0 }, 9600, [1000]), 30, all)[0]).toEqual({ label: 'Hero', from: 0, to: 1 })
+  })
+})
+
+describe('saving', () => {
+  const root = path.resolve('.work/keep')
+  const inside = (d: string) => readdirSync(path.join(root, d)).sort()
+
+  it('never mixes up sites, sizes or repeats', () => {
+    rmSync(root, { recursive: true, force: true })
+    const extras = path.join(root, 'extras')
+    mkdirSync(path.join(extras, 'clips'), { recursive: true })
+    writeFileSync(path.join(extras, 'clips/01.mp4'), 'clip')
+    const video = path.join(root, 'video.mp4')
+    writeFileSync(video, 'video')
+    const batch = path.join(root, 'batch')
+    const s = DEFAULTS
+    expect(keep(video, extras, batch, 'https://example.com/', s)).toEqual({ name: 'example.com-scroll-1080p-60fps', file: path.join(batch, 'example/example.com-scroll-1080p-60fps.mp4') })
+    keep(video, extras, batch, 'https://example.com/', s)
+    keep(video, extras, batch, 'https://example.com/', { ...s, fps: 30 })
+    keep(video, extras, batch, 'https://example.org/', s)
+    keep(video, null, batch, 'https://example.com/', s)
+    expect(inside('batch')).toEqual(['example', 'example.com-scroll-1080p-60fps.mp4', 'example.org'])
+    expect(inside('batch/example')).toEqual([
+      'clips', 'clips-1080p-30fps', 'clips-1080p-60fps (2)', 'example.com-scroll-1080p-30fps.mp4', 'example.com-scroll-1080p-60fps (2).mp4', 'example.com-scroll-1080p-60fps.mp4',
+    ])
+    expect(inside('batch/example.org')).toEqual(['clips', 'example.org-scroll-1080p-60fps.mp4'])
+    // When something goes wrong nothing is left behind.
+    expect(() => keep(path.join(root, 'none.mp4'), extras, batch, 'https://broken.com/', s)).toThrow('couldn’t be saved')
+    expect(inside('batch')).not.toContain('broken')
+  })
+
+  it('goes to the chosen folder, and still opens what is in the one before', () => {
+    const { SCROLL_SAVE, SCROLL_DATA } = process.env
+    try {
+      delete process.env.SCROLL_SAVE
+      process.env.SCROLL_DATA = path.join(root, 'data')
+      mkdirSync(process.env.SCROLL_DATA, { recursive: true })
+      const usual = saveFolder()
+      expect(path.basename(usual)).toBe('Website Scroll Videos')
+      const [a, b] = ['a', 'b'].map((x) => path.join(root, x))
+      chooseFolder(a)
+      expect(saveFolder()).toBe(a)
+      chooseFolder(b)
+      chooseFolder(b)
+      expect(saveFolder()).toBe(b)
+      expect(readdirSync(b)).toEqual([])
+      expect(JSON.parse(readFileSync(path.join(root, 'data/save-folder.json'), 'utf8')).earlier).toEqual([a, usual])
+      expect([usual, path.join(a, 'x/y.mp4'), b, path.join(root, 'c'), root, 'C:/Windows'].map(isSaved)).toEqual([true, true, true, false, false, false])
+      // A file is in the way, so there can't be a folder. The choice stays as it was.
+      expect(() => chooseFolder(path.join(root, 'video.mp4/x'))).toThrow()
+      expect(saveFolder()).toBe(b)
+    } finally {
+      for (const [k, v] of Object.entries({ SCROLL_SAVE, SCROLL_DATA })) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    }
   })
 })
 
@@ -100,6 +158,30 @@ describe('the queue', () => {
     expect(end.items[0].name).toBe(name)
     expect(files(batch!).length).toBe(2)
   }, 120000)
+
+  it('says so before recording if nothing can be saved', async () => {
+    await ask('/api/queue?what=all', 'DELETE')
+    writeFileSync(path.join(folder, 'in the way'), '')
+    await links({ links: 'a.com', screens: [390] })
+    process.env.SCROLL_SAVE = path.join(folder, 'in the way')
+    try {
+      const { status, body } = await start()
+      expect([status, body.error]).toEqual([409, expect.stringContaining('Nothing can be saved in')])
+      expect((await ask('/api/queue')).body).toMatchObject({ running: false, items: [{ state: { status: 'waiting' } }] })
+    } finally {
+      process.env.SCROLL_SAVE = folder
+      await ask('/api/queue?what=all', 'DELETE')
+    }
+  })
+
+  it('still finds videos that were made before the folder could be chosen', () => {
+    const file = path.join(folder, 'old.json')
+    writeFileSync(file, JSON.stringify([{ id: '1', url: 'https://a.com/', settings: DEFAULTS, own: [], state: { status: 'done', progress: 1 }, batch: 'then', name: 'a' }]))
+    const q = new Queue()
+    q.open(file)
+    expect(q.items[0]).toMatchObject({ folder: path.join(folder, 'then'), file: path.join(folder, 'then', 'a.mp4') })
+    expect(readFileSync(file, 'utf8')).toContain('a.mp4')
+  })
 
   it('is still there after the app was closed', () => {
     const file = path.join(folder, 'queue.json')

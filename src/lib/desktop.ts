@@ -1,12 +1,13 @@
-export interface Saved { name: string; folder: string; error?: string }
+export interface Saved { file: string; folder: string; error?: string }
 /** Only there when the interface runs inside the desktop app. See desktop/preload.cjs. */
 interface Desktop {
   onSaved: (tell: (s: Saved) => void) => () => void
-  /** Files are named by where they are inside the folder with all videos. */
-  open: (name: string) => void
-  show: (name: string) => void
-  /** Opens a folder inside it, or the folder itself. */
-  folder: (name?: string) => void
+  /** With their whole path. Only what is inside a folder with videos opens. */
+  open: (file: string) => void
+  show: (file: string) => void
+  folder: (folder: string) => void
+  /** Asks where new videos should go. Empty if the user changed their mind. */
+  chooseFolder: () => Promise<{ folder?: string; error?: string }>
   /** Windows and messages outside the page follow the language, too. */
   language: (lang: 'en' | 'id') => void
   /** Tells the user, unless they are already looking at the window. */

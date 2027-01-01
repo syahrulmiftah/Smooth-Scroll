@@ -201,7 +201,7 @@ const ExtrasTab = ({ s, set, off }: Part & { off: boolean }) => (
     />
     <Help>
       {off ? t('These need pauses. Turn them on under Pauses.')
-        : t('Saved next to the video, in a folder with the same name. They come out of the same recording, so they take hardly any extra time.')}
+        : t('Saved in one folder with the video. They come out of the same recording, so they take hardly any extra time.')}
     </Help>
   </>
 )

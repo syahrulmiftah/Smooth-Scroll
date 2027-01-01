@@ -82,7 +82,13 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
     try { queue.setState(await what()) } catch (e) { toast.error((e as Error).message) } finally { setBusy(false) }
   }
   // The newest batch is the one people want to open.
-  const last = useMemo(() => items.filter((i) => i.state.status === 'done').map((i) => i.batch!).sort().at(-1), [items])
+  const last = useMemo(() => items.filter((i) => i.folder).sort((a, b) => a.batch!.localeCompare(b.batch!)).at(-1)?.folder, [items])
+  const move = () => run(async () => {
+    const { folder: to, error } = await desktop!.chooseFolder()
+    if (error) throw new Error(translate(error))
+    if (to) toast.success(t('New videos will go to {folder}', { folder: to }))
+    return api.queue.state()
+  })
   const at = now ? items.indexOf(now) : -1
   return (
     <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_21rem] gap-3">
@@ -135,7 +141,15 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
               <Bar value={queue.progress ?? 0} label={t('All videos')} />
             </div>
           )}
-          {folder && <p className="line-clamp-2 text-xs break-all text-muted-foreground" title={folder}>{t('Every render gets a folder of its own in {folder}', { folder })}</p>}
+          {folder && (
+            <div className="text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('Every render gets its own folder in')}</span>
+                {desktop && <Button size="xs" variant="outline" disabled={busy || running} onClick={() => void move()}>{t('Change folder')}</Button>}
+              </div>
+              <p className="line-clamp-2 break-all text-foreground" title={folder}>{folder}</p>
+            </div>
+          )}
           <div className="flex gap-2">
             {running ? <Button size="lg" variant="outline" className="flex-1" disabled={busy} onClick={() => void run(api.queue.stop)}><Square /> {t('Stop')}</Button>
               : queue.waiting || !queue.failed ? <Button size="lg" className="flex-1" disabled={busy || !queue.waiting} onClick={() => void run(() => api.queue.start())}><Clapperboard /> {queue.waiting > 1 ? t('Render all {n}', { n: queue.waiting }) : t('Render')}</Button>
@@ -192,7 +206,7 @@ function List({ queue, onEdit, onRemove, onClear }: { queue: QueueHook; onEdit: 
 
 function Row({ item, n, busy, onEdit, onRemove }: { item: QueueItem; n: number; busy: boolean; onEdit: () => void; onRemove: () => void }) {
   const { settings: s, state: { status, error, bytes } } = item
-  const file = item.batch && item.name ? `${item.batch}/${item.name}.mp4` : null
+  const { file } = item
   const extras = s.pauseMode === 'none' ? [] : [s.clips && t('clips'), s.pictures !== 'none' && s.pictures.toUpperCase()].filter(Boolean)
   const details = [
     `${screenName(s.screen)} → ${s.format === 'custom' ? '' : `${FORMATS[s.format].label.split(' · ')[0]}, `}${item.width}×${item.height}`, `${s.fps} fps`, t(PAUSES[s.pauseMode]), ...extras.map((x) => `+ ${x}`),

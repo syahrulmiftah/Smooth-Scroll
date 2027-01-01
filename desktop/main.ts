@@ -6,10 +6,11 @@ import {
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { chooseFolder, isSaved, saveFolder } from '../server/folder'
 
 const TITLE = 'Website Scroll Video'
-const folder = process.env.SCROLL_SAVE || path.join(app.getPath('videos'), 'Website Scroll Videos')
 if (process.env.SCROLL_PROFILE) app.setPath('userData', process.env.SCROLL_PROFILE)
+process.env.SCROLL_DATA = app.getPath('userData')
 
 // Until the page says which language was chosen, it's the one of Windows.
 let indonesian = false
@@ -33,7 +34,7 @@ async function startServer() {
   while (!(await isFree(port))) port++
   origin = `http://127.0.0.1:${port}`
   server = utilityProcess.fork(path.join(__dirname, 'server/server.mjs'), [], {
-    env: { ...process.env, PORT: String(port), SCROLL_DATA: app.getPath('userData'), SCROLL_SAVE: folder, SCROLL_EXE: process.execPath }, serviceName: TITLE, stdio: 'inherit',
+    env: { ...process.env, PORT: String(port), SCROLL_EXE: process.execPath }, serviceName: TITLE, stdio: 'inherit',
   })
   server.on('exit', () => {
     server = null
@@ -48,8 +49,8 @@ async function startServer() {
   throw new Error(say('The recorder didn’t start.', 'Perekam tidak bisa dimulai.'))
 }
 
-/** "name.mp4", or "name (2).mp4" if that is taken. */
-function unusedName(name: string) {
+/** "name.png", or "name (2).png" if that is taken. */
+function unusedName(folder: string, name: string) {
   const { name: base, ext } = path.parse(path.basename(name))
   let out = base + ext
   for (let i = 2; existsSync(path.join(folder, out)); i++) out = `${base} (${i})${ext}`
@@ -67,29 +68,46 @@ function notify(title: string, body: string) {
 
 function saveDownloads() {
   session.defaultSession.on('will-download', (_e, item) => {
-    const tell = (name: string, error?: string) => win?.webContents.send('saved', { name, folder, error })
-    let name: string
+    const folder = saveFolder()
+    const tell = (file: string, error?: string) => win?.webContents.send('saved', { file, folder: path.dirname(file), error })
+    let file: string
     try {
       mkdirSync(folder, { recursive: true })
-      name = unusedName(item.getFilename())
-      item.setSavePath(path.join(folder, name))
+      file = path.join(folder, unusedName(folder, item.getFilename()))
+      item.setSavePath(file)
     } catch {
       // Windows can protect the Videos folder. Then the usual "Save as" window appears.
       return void item.once('done', (_e2, state) => {
-        if (state === 'completed') tell(path.basename(item.getSavePath()))
+        if (state === 'completed') tell(item.getSavePath())
       })
     }
     item.once('done', (_e2, state) => {
-      if (state !== 'completed') return tell(name, `The file couldn’t be saved in ${folder}. Is the disk full?`)
-      tell(name)
+      if (state !== 'completed') return tell(file, `The file couldn’t be saved in ${folder}. Is the disk full?`)
+      tell(file)
     })
   })
 }
 
-/** Only what is inside the folder with videos can be opened from the page. */
-const mine = (name: unknown) => {
-  const file = path.resolve(folder, String(name))
-  return file.startsWith(folder + path.sep) && existsSync(file) ? file : null
+/** Only what is inside a folder with videos can be opened from the page. */
+const mine = (what: unknown) => {
+  const file = path.resolve(String(what))
+  return isSaved(file) && existsSync(file) ? file : null
+}
+
+/** Asks where new videos should go. */
+async function askFolder() {
+  const now = saveFolder()
+  const { canceled, filePaths: [folder] } = await dialog.showOpenDialog(win!, {
+    title: say('Where should your videos go?', 'Video kamu mau disimpan di mana?'), buttonLabel: say('Save videos here', 'Simpan di sini'),
+    defaultPath: existsSync(now) ? now : app.getPath('videos'), properties: ['openDirectory', 'createDirectory'],
+  })
+  if (canceled || !folder) return {}
+  try {
+    chooseFolder(folder)
+    return { folder }
+  } catch {
+    return { error: `Nothing can be saved in ${folder}. Check that its drive is connected, or choose another folder.` }
+  }
 }
 const mineToOpen = (name: unknown) => { const f = mine(name); return f && /\.(mp4|png|jpg)$/.test(f) ? f : null }
 
@@ -142,11 +160,12 @@ else {
   ipcMain.on('language', (_e, lang) => { indonesian = lang === 'id' })
   ipcMain.on('open', (_e, name) => { const f = mineToOpen(name); if (f) void shell.openPath(f) })
   ipcMain.on('folder', (_e, name) => {
-    // A folder that was deleted meanwhile: then the one around it.
-    const f = name === undefined ? null : mine(name)
-    const open = f && statSync(f).isDirectory() ? f : folder
+    // A folder that was deleted meanwhile: then the one with all videos.
+    const f = mine(name)
+    const open = f && statSync(f).isDirectory() ? f : saveFolder()
     if (existsSync(open)) void shell.openPath(open)
   })
+  ipcMain.handle('choose-folder', askFolder)
   ipcMain.on('notify', (_e, title, text) => notify(String(title).slice(0, 100), String(text).slice(0, 200)))
   ipcMain.on('show', (_e, name) => { const f = mine(name); if (f) shell.showItemInFolder(f) })
   app.on('window-all-closed', () => app.quit())

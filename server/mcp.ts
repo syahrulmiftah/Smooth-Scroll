@@ -57,7 +57,7 @@ function report(b: Queue) {
   const done = s.items.filter((i) => i.state.status === 'done').length
   const lines = s.items.map((i, n) => {
     const at = i.state.status
-    const what = at === 'done' ? `done, ${i.duration?.toFixed(1)} s: ${path.join(s.folder, i.batch!, `${i.name}.mp4`)}${i.shots ? ` (${i.shots} sections: ${path.join(s.folder, i.batch!, i.name!)})` : ''}`
+    const what = at === 'done' ? `done, ${i.duration?.toFixed(1)} s: ${i.file}${i.shots ? ` (its ${i.shots} sections are in the same folder)` : ''}`
       : at === 'error' ? `failed: ${i.state.error}` : at === 'recording' ? `recording, ${Math.floor(i.state.progress * 100)}%` : at === 'waiting' && !s.running ? 'stopped' : at
     return `${n + 1}. ${i.url} at ${i.settings.screen} px, ${i.width}x${i.height}: ${what}`
   })
@@ -86,7 +86,7 @@ function create() {
 
   server.registerTool('record_websites', {
     title: 'Record websites',
-    description: `Makes one scrolling MP4 for every link at every screen width, and saves them in a new folder inside the user's Videos folder. Returns after ${PATIENCE} seconds at the latest; if work is left, call recording_status until it is finished. Pages behind a login or a bot check can't be recorded.`,
+    description: `Makes one scrolling MP4 for every link at every screen width, and saves them in a new folder where the user keeps these videos. Returns after ${PATIENCE} seconds at the latest; if work is left, call recording_status until it is finished. Pages behind a login or a bot check can't be recorded.`,
     inputSchema: z.object({
       urls: z.array(z.string()).min(1).max(MAX_QUEUE).describe('Links to record.'),
       screens: z.array(screen).min(1).max(20).default(['computer']).describe('How wide the page is laid out: phone (390), tablet (820), computer (1440), or any width in pixels from 320 to 1920. Every link is recorded once per screen.'),
@@ -124,9 +124,14 @@ function create() {
       videoWidth: typeof a.video_size === 'object' ? a.video_size.width : DEFAULTS.videoWidth,
       videoHeight: typeof a.video_size === 'object' ? a.video_size.height : DEFAULTS.videoHeight,
     }
-    const b = startQueue(urls.flatMap((url) => widths.map((w) => ({
-      url, own: a.stops, settings: { ...settingsFor(s, w, !own && a.video_size === 'fit'), pauseMode: a.pauses },
-    }))))
+    let b: Queue
+    try {
+      b = startQueue(urls.flatMap((url) => widths.map((w) => ({
+        url, own: a.stops, settings: { ...settingsFor(s, w, !own && a.video_size === 'fit'), pauseMode: a.pauses },
+      }))))
+    } catch (e) {
+      return failed(explain(e))
+    }
     await follow(b, PATIENCE, ctx)
     return report(b)
   })

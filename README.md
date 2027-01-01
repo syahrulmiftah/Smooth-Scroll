@@ -60,15 +60,22 @@ keep setting up more videos meanwhile; they join in. A video that is still waiti
 be changed with the pencil. A link that fails doesn’t stop the rest, and you can try
 the failed ones again. The queue is remembered when you close the app.
 
-Every render gets a folder of its own in **Videos\Website Scroll Videos**:
+Every render gets a folder of its own in **Videos\Website Scroll Videos**. **Change
+folder** picks another place for new videos; the ones you have stay where they are.
 
 ```text
 2026-12-31 10.42\
-  example.com-scroll-1080p-60fps.mp4
-  example.com-scroll-1080p-60fps\
+  example\
+    example.com-scroll-1080p-60fps.mp4
     clips\      01-welcome.mp4, 02-our-work.mp4, …
     pictures\   01-welcome.png, 02-our-work.png, …
 ```
+
+If a page is made in several sizes, they share its folder, and the clips and pictures
+say which size they belong to: `clips-9x16-screen390-60fps`. A page too short for
+pauses gets pictures of its top and its end, and no clips. Without clips and pictures,
+the videos are saved side by side, without folders. To see all full videos of a render
+at once, search its folder for `*scroll*.mp4` in File Explorer.
 
 ### Let an AI do it
 
@@ -107,6 +114,7 @@ recording happens on your computer, and the app’s window doesn’t have to be 
 | `server/record.ts` | Measures pages, records the preview and the video. |
 | `server/tools.ts` | Downloads Chrome and ffmpeg the first time. |
 | `server/queue.ts` | The queue: makes the videos one after the other, with their clips and pictures. |
+| `server/save.ts`, `server/folder.ts` | Names and folders of the finished files. |
 | `server/mcp.ts` | Lets an AI app make videos (MCP). |
 | `desktop/` | The desktop app’s window, saving and notifications (Electron). |
 | `src/` | The interface (React, Tailwind, shadcn). |
@@ -156,7 +164,8 @@ dengan tombol **EN / ID** di kanan atas.
 4. Tekan **Tambah ke antrean**, lalu lanjut ke website berikutnya. Untuk banyak link
    sekaligus, pakai **Banyak website**.
 5. Di **Antrean**, tekan **Render**. Hasilnya ada di folder
-   **Video\Website Scroll Videos**.
+   **Video\Website Scroll Videos**, satu folder untuk tiap website. Tekan
+   **Ganti folder** untuk menyimpan video baru di tempat lain.
 
 ## Safety
 
