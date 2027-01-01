@@ -1,8 +1,9 @@
 // The desktop app: one window around the interface, with the recorder in a
 // hidden process of its own so the window never stutters.
 import {
-  BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, session, shell, utilityProcess, type UtilityProcess,
+  BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, powerSaveBlocker, session, shell, utilityProcess, type UtilityProcess,
 } from 'electron'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -20,6 +21,8 @@ let win: BrowserWindow | null = null
 let server: UtilityProcess | null = null
 let origin = ''
 let recording = false
+/** Keeps the computer awake while videos are made. */
+let awake: number | null = null
 let leaving = false
 let asking = false
 
@@ -65,6 +68,24 @@ function notify(title: string, body: string) {
   n.on('click', () => { win?.show(); win?.focus() })
   n.show()
 }
+
+/** Some computers can't sleep. Those hibernate, which keeps everything open just as well. */
+const SLEEP = `
+$p = Add-Type -PassThru -Namespace Scroll -Name Power -MemberDefinition '
+  [DllImport("powrprof.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool IsPwrSuspendAllowed();
+  [DllImport("powrprof.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool IsPwrHibernateAllowed();
+  [DllImport("powrprof.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool SetSuspendState([MarshalAs(UnmanagedType.U1)] bool hibernate, [MarshalAs(UnmanagedType.U1)] bool force, [MarshalAs(UnmanagedType.U1)] bool noWake);'
+$how = if ($p::IsPwrSuspendAllowed()) { 'sleep' } elseif ($p::IsPwrHibernateAllowed()) { 'hibernate' } else { 'none' }
+Write-Output $how
+if ($how -eq 'none') { exit 1 }
+if (-not $env:SCROLL_PROFILE -and -not $p::SetSuspendState($how -eq 'hibernate', $false, $false)) { exit 1 }`
+// A test run has a profile of its own. That one only looks at what would happen.
+const sleep = () => new Promise<boolean>((ok) => {
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SLEEP, 'utf16le').toString('base64')], { windowsHide: true }, (e, out) => {
+    console.log('sleep:', out.trim() || e?.message)
+    ok(!e)
+  })
+})
 
 function saveDownloads() {
   session.defaultSession.on('will-download', (_e, item) => {
@@ -155,6 +176,8 @@ else {
   })
   ipcMain.on('busy', (_e, progress: unknown) => {
     recording = typeof progress === 'number'
+    if (recording) awake ??= powerSaveBlocker.start('prevent-app-suspension')
+    else if (awake !== null) { powerSaveBlocker.stop(awake); awake = null }
     win?.setProgressBar(typeof progress === 'number' ? Math.min(1, Math.max(0.01, progress)) : -1)
   })
   ipcMain.on('language', (_e, lang) => { indonesian = lang === 'id' })
@@ -166,6 +189,7 @@ else {
     if (existsSync(open)) void shell.openPath(open)
   })
   ipcMain.handle('choose-folder', askFolder)
+  ipcMain.handle('sleep', sleep)
   ipcMain.on('notify', (_e, title, text) => notify(String(title).slice(0, 100), String(text).slice(0, 200)))
   ipcMain.on('show', (_e, name) => { const f = mine(name); if (f) shell.showItemInFolder(f) })
   app.on('window-all-closed', () => app.quit())

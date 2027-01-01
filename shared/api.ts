@@ -31,6 +31,22 @@ export interface PageState {
   views: Partial<Record<ViewKey, ViewState>>
 }
 
+/** Pages of a site that look alike, or all that stand on their own. */
+export interface FoundGroup {
+  /** What their addresses have in common, like "/blog/". Empty for the ones on their own. */
+  name: string
+  urls: string[]
+  /** The ones to begin with. */
+  chosen: string[]
+}
+export interface FoundPages {
+  site: string
+  total: number
+  /** There are even more, but that many are enough. */
+  more: boolean
+  groups: FoundGroup[]
+}
+
 export interface JobState {
   status: 'waiting' | 'opening' | 'recording' | 'finishing' | 'done' | 'error'
   progress: number

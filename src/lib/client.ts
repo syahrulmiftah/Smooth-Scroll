@@ -1,4 +1,4 @@
-import type { PageState, SetupState } from '../../shared/api'
+import type { FoundPages, PageState, SetupState } from '../../shared/api'
 import type { QueueState } from '../../shared/queue'
 import type { Settings, ViewKey } from '../../shared/timeline'
 import { t, translate } from './i18n'
@@ -31,6 +31,7 @@ export const api = {
     live: (version: string) => `/api/queue/live.jpg?${version}`,
     video: (id: string) => `/api/queue/${id}/file`,
   },
+  sitePages: (url: string, signal: AbortSignal) => call<FoundPages>('/api/site-pages', { ...post({ url }), signal }),
   /** Keeps an own picture for the background of a frame. */
   background: (file: File) => call<{ name: string }>('/api/backgrounds', { method: 'POST', body: file }),
   backgroundFile: (name: string) => `/api/backgrounds/${name}`,

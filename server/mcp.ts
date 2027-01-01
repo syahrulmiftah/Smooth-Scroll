@@ -18,6 +18,7 @@ import { cleanUrl } from './app'
 import { PageError } from './chrome'
 import { keepBackground } from './cover'
 import { ffmpeg } from './encode'
+import { findPages } from './find'
 import { queues, startQueue, type Queue } from './queue'
 import { scout } from './record'
 import { browsing, closeAll, explain } from './sessions'
@@ -239,6 +240,28 @@ function create() {
     b.stop()
     await b.wait(10_000)
     return report(b)
+  })
+
+  server.registerTool('find_pages_of_website', {
+    title: 'Find the pages of a website',
+    description: 'Lists the pages of one website, from its sitemap and the links on the given page. Pages that look alike, such as blog posts, are listed together. Use it when someone wants a whole site recorded or photographed, and ask which pages they want if there are many.',
+    inputSchema: z.object({ url: z.string() }),
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, async ({ url: raw }, ctx) => {
+    const url = cleanUrl(raw)
+    if (!url) return failed('That is not a web address.')
+    const problem = await tools()
+    if (problem) return problem
+    try {
+      const { site, total, more, groups } = await browsing.run(() => findPages(url, ctx.mcpReq.signal))
+      const list = groups.filter((g) => g.urls.length).map((g) => [
+        g.name ? `${g.urls.length} similar pages in ${g.name}:` : `${g.urls.length} pages on their own:`,
+        ...g.urls.slice(0, 100).map((u) => `- ${u}`), ...(g.urls.length > 100 ? [`… and ${g.urls.length - 100} more`] : []),
+      ].join('\n'))
+      return text([`${total}${more ? ' or more' : ''} ${total === 1 ? 'page' : 'pages'} on ${site}.`, ...list].join('\n\n'))
+    } catch (e) {
+      return failed(explain(e))
+    }
   })
 
   server.registerTool('look_at_website', {

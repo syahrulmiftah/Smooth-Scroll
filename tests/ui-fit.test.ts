@@ -29,6 +29,8 @@ const fits = async (screen: string) => {
 const insideWindow = async () => {
   for (const [width, height] of SIZES) {
     await ui.page.setViewport({ width, height })
+    // It glides to its new size.
+    await new Promise((r) => setTimeout(r, 200))
     const box = await ui.page.$eval('[role=dialog]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1 })
     expect(box, `${width}×${height}`).toBe(true)
   }
@@ -140,6 +142,37 @@ describe('everything fits without scrolling', () => {
     await fits('links, extras')
   }, 60000)
 
+  it('with all pages of a big site, and many setups', async () => {
+    await ui.page.evaluate(() => {
+      const real = window.fetch
+      const some = (p: string, n: number) => Array.from({ length: n }, (_, i) => `https://example.com${p}a-long-address-${'that-goes-on-'.repeat(i % 9)}${i}`)
+      const groups = [{ name: '', urls: some('/', 40), chosen: some('/', 20) }, ...['/blog/', `/${'long-'.repeat(30)}/`].map((name) => ({ name, urls: some(name, 1200), chosen: some(name, 1) }))]
+      window.fetch = (a, b) => (a === '/api/site-pages' ? Promise.resolve(new Response(JSON.stringify({ site: 'a-site-with-a-very-long-name.framer.website', total: 2440, groups }))) : real(a, b))
+    })
+    await ui.press('Find all pages of a site')
+    await fits('pages, nothing yet')
+    await insideWindow()
+    await ui.press('Find pages')
+    await ui.until('2,440 pages on')
+    await ui.press('of 1200 similar pages')
+    await ui.click('Next page')
+    await ui.press('Tick all')
+    await ui.until('Add 2440 links')
+    await fits('pages')
+    await insideWindow()
+    await ui.page.keyboard.press('Escape')
+    await ui.press('Setups')
+    await fits('no setups')
+    for (let i = 1; i <= 12; i++) {
+      await ui.page.locator('input[aria-label="Name for these settings"]').fill(`A setup with a name that is long ${i}`)
+      await ui.page.keyboard.press('Enter')
+    }
+    await ui.page.waitForSelector('::-p-aria(Next page)')
+    await fits('setups')
+    await insideWindow()
+    await ui.page.keyboard.press('Escape')
+  }, 90000)
+
   it('with a long queue, which turns into pages', async () => {
     // The desktop app has a few more buttons.
     await ui.page.evaluateOnNewDocument(() => {
@@ -156,6 +189,7 @@ describe('everything fits without scrolling', () => {
     queue.items[2] = Object.assign(queue.items[2], { batch: '2026-12-31 10.42', folder: 'C:\\Videos\\2026-12-31 10.42', file: 'C:\\Videos\\2026-12-31 10.42\\site.mp4', name: 'site', duration: 12, state: { status: 'done', progress: 1, bytes: 5e6 } })
     await ui.page.reload()
     await ui.tab('Queue')
+    await ui.click('Sleep when finished')
     await fits('queue')
     await ui.press('Change folder')
     await ui.until('New videos will go to D:')

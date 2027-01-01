@@ -3,14 +3,14 @@ import { cleanCurve, type Bezier } from '../../shared/easing'
 import { cleanSettings, cleanSizes } from '../../shared/settings'
 import { DEFAULTS, LIMITS, shapeOf, type Settings, type ShotSize } from '../../shared/timeline'
 
-const read = (key: string): unknown => {
+export const read = (key: string): unknown => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? 'null')
   } catch {
     return null
   }
 }
-const write = (key: string, v: unknown) => {
+export const write = (key: string, v: unknown) => {
   try {
     localStorage.setItem(key, JSON.stringify(v))
   } catch {

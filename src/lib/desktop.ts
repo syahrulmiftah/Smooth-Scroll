@@ -13,6 +13,8 @@ interface Desktop {
   /** Tells the user, unless they are already looking at the window. */
   notify: (title: string, text: string) => void
   busy: (progress: number | null) => void
+  /** Puts the computer to sleep. False if Windows can't. */
+  sleep: () => Promise<boolean>
 }
 declare global { interface Window { desktop?: Desktop } }
 export const desktop = window.desktop

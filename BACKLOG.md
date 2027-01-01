@@ -15,33 +15,14 @@ Features to build later, together in one go.
 8. Export to GIF
 9. Screenshots only, in bulk: hero or every section, in many sizes
 10. Device frame and background
+11. Saved setups
+12. Find all pages of a site
 13. Perfect loop
+14. Sleep when finished
 
 ## Agreed
 
-### 11. Saved setups (small)
-
-Save all settings under a name, such as "Shorts" or "Marketplace", and apply them in one click.
-
-- Rename, replace and delete. For one website and for many.
-- Can be saved as a file and opened on another computer, to prepare them for someone else.
-- Build this after the features that add settings, so that it covers all of them.
-
-### 12. Find all pages of a site (medium)
-
-Paste one link, and get a list of the site's pages to tick and add to the queue.
-
-- Found through the site's sitemap and the links on the page. Only pages of the same site.
-- Many similar pages, such as blog posts, are grouped, with one of them ticked.
-- Pages nothing links to can't be found.
-
-### 14. Sleep when finished (small)
-
-A switch in the Queue that puts the computer to sleep when everything has been made.
-
-- Off again after every use, so it never comes as a surprise.
-- Shows a one-minute countdown with a Cancel button first.
-- Also keeps the computer awake while the queue is running.
+Nothing right now.
 
 ## Suggested: more for curves
 

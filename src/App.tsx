@@ -6,13 +6,15 @@ import type { Settings } from '../shared/timeline'
 import { AiButton } from '@/components/ai-dialog'
 import { Editor, type EditorHandle } from '@/components/editor'
 import { LinksScreen } from '@/components/links-screen'
+import { SetupsButton } from '@/components/setups-dialog'
+import { SleepDialog } from '@/components/sleep-dialog'
 import { QueueScreen, useQueue } from '@/components/queue-screen'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Toaster } from '@/components/ui/sonner'
 import { desktop } from '@/lib/desktop'
 import { setLang, t, translate, useLang, type Lang } from '@/lib/i18n'
-import { useSettings } from '@/lib/storage'
+import { useListPrefs, useSettings } from '@/lib/storage'
 
 type Screen = 'one' | 'many' | 'queue'
 
@@ -21,6 +23,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('one')
   const [settings, setSettings] = useSettings()
   const set = useCallback((p: Partial<Settings>) => setSettings((s) => ({ ...s, ...p })), [setSettings])
+  const [prefs, setPrefs] = useListPrefs()
   const editor = useRef<EditorHandle>(null)
   const queue = useQueue()
 
@@ -33,7 +36,7 @@ export default function App() {
   useEffect(() => desktop?.busy(queue.progress), [queue.progress])
   useEffect(() => desktop?.onSaved((s) => {
     if (s.error) toast.error(translate(s.error))
-    else toast.success(t('Picture saved'), { description: s.folder, action: { label: t('Show'), onClick: () => desktop?.show(s.file) } })
+    else toast.success(s.file.endsWith('.json') ? t('Setup saved as a file') : t('Picture saved'), { description: s.folder, action: { label: t('Show'), onClick: () => desktop?.show(s.file) } })
   }), [])
 
   const { now } = queue
@@ -55,6 +58,15 @@ export default function App() {
           </TabsList>
         </Tabs>
         <div className="flex items-center gap-2">
+          <SetupsButton
+            settings={settings} prefs={prefs}
+            onApply={(s) => {
+              const before = { settings, screens: prefs.screens, fit: prefs.fit }
+              const use = (x: typeof before) => { setSettings(x.settings); setPrefs((p) => ({ ...p, screens: x.screens.length ? x.screens : p.screens, fit: x.fit })) }
+              use(s)
+              toast.success(t('Now using “{name}”', { name: s.name }), { action: { label: t('Undo'), onClick: () => use(before) } })
+            }}
+          />
           <AiButton />
           <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={lang} onValueChange={(v) => v && setLang(v as Lang)} aria-label="Language / Bahasa">
             <ToggleGroupItem value="en" aria-label="English" title="English">EN</ToggleGroupItem>
@@ -63,8 +75,9 @@ export default function App() {
         </div>
       </header>
       <Editor ref={editor} active={screen === 'one'} settings={settings} setSettings={setSettings} set={set} onQueued={queued} />
-      {screen === 'many' && <LinksScreen settings={settings} setSettings={setSettings} set={set} onQueued={queued} />}
+      {screen === 'many' && <LinksScreen settings={settings} setSettings={setSettings} set={set} prefs={prefs} setPrefs={setPrefs} onQueued={queued} />}
       {screen === 'queue' && <QueueScreen queue={queue} onMore={() => setScreen('one')} onEdit={(item) => { setScreen('one'); editor.current?.edit(item) }} />}
+      {queue.goingToSleep && <SleepDialog onClose={queue.stayAwake} />}
       <Toaster position="bottom-center" />
     </div>
   )

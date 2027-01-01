@@ -33,7 +33,7 @@ describe('Indonesian', () => {
     const loose = code('src').filter((s) => !s.includes('data-slot=')).flatMap((s) => [
       ...s.matchAll(/(?<!=)>([A-Z][a-z]+(?: [\w’,.]+)*)</g), ...s.matchAll(/(?:aria-label|title|placeholder|label)="([^"]*[a-z]{3}[^"]*)"/g),
     ].map((m) => m[1]))
-    expect(loose.filter((x) => !['Website Scroll Video', 'Claude Code', 'Language / Bahasa', 'English', 'Bahasa Indonesia'].includes(x))).toEqual([])
+    expect(loose.filter((x) => !['Website Scroll Video', 'Claude Code', 'Language / Bahasa', 'example.com', 'English', 'Bahasa Indonesia'].includes(x))).toEqual([])
   })
 
   it('has no text that nothing uses', () => {

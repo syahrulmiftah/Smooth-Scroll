@@ -33,7 +33,9 @@ export function MakePanel({ s, set }: Part) {
 }
 
 function ShotsPanel({ s, set }: Part) {
-  const [own, setOwn] = useOwnSizes()
+  const [saved, setOwn] = useOwnSizes()
+  // A setup can bring sizes that were never added here.
+  const own = [...saved, ...s.shotSizes.filter((x) => !SHOT_SIZES.some((y) => sameSize(x, y)) && !saved.some((y) => sameSize(x, y)))].slice(-MOST_SIZES)
   const [width, setWidth] = useState(1600)
   const [height, setHeight] = useState(900)
   const [name, setName] = useState('')

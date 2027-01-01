@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clapperboard, Clock, FolderOpen, Image as ImageIcon, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, Clapperboard, Clock, FolderOpen, Image as ImageIcon, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { QueueItem, QueueState } from '../../shared/queue'
-import { FORMATS, type PauseMode } from '../../shared/timeline'
-import { Heading } from './field'
+import { describe } from './describe'
+import { Heading, SwitchField } from './field'
 import { expected } from './links-screen'
 import { Bar, LivePicture, madeOf, Making } from './loading'
-import { screenName } from './settings-panel'
-import { sizeLabel } from './shots-panel'
+import { PagerNav, usePager } from './pager'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/client'
 import { desktop } from '@/lib/desktop'
-import { t, translate, type Msg } from '@/lib/i18n'
+import { t, translate } from '@/lib/i18n'
 import { shotSpeed, speed } from '@/lib/storage'
 import { about, secs, size } from '@/lib/utils-format'
 import { cn } from '@/lib/utils'
@@ -25,6 +24,11 @@ const onlyVideos = (items: QueueItem[]) => items.every((i) => i.settings.output 
 export function useQueue() {
   const [state, setState] = useState(EMPTY)
   const { running, items, at } = state
+  /** Put the computer to sleep afterwards. Only for this once. */
+  const [sleepAfter, setSleepAfter] = useState(false)
+  const [goingToSleep, setGoingToSleep] = useState(false)
+  const sleepy = useRef(false)
+  sleepy.current = sleepAfter
   useEffect(() => { api.queue.state().then(setState, () => {}) }, [])
   const known = useRef<QueueItem[]>([])
   useEffect(() => {
@@ -49,7 +53,12 @@ export function useQueue() {
         if (!q.running) {
           const ok = q.items.filter((i) => i.state.status === 'done').length
           const bad = q.items.some((i) => i.state.status === 'error')
-          if (!q.items.some((i) => i.state.status === 'waiting') && ok) {
+          const finished = !q.items.some((i) => i.state.status === 'waiting')
+          if (finished && sleepy.current) {
+            setSleepAfter(false)
+            setGoingToSleep(true)
+            desktop?.notify(t('The queue is finished'), t('This computer goes to sleep in one minute. Open the app to stop that.'))
+          } else if (finished && ok) {
             if (onlyVideos(q.items)) desktop?.notify(bad ? t('Your videos are finished, with problems') : t('Your videos are ready'), t('{a} of {b} videos were made.', { a: ok, b: q.items.length }))
             else desktop?.notify(bad ? t('The queue is finished, with problems') : t('The queue is finished'), t('{a} of {b} are ready.', { a: ok, b: q.items.length }))
           }
@@ -72,14 +81,13 @@ export function useQueue() {
   // Time that is left for one video, as measured, or as expected while its page is still opening.
   const left = now ? now.state.secondsLeft ?? expected(now.settings, now.duration) : 0
   return {
-    state, setState, now, done, failed, waiting: waiting.length, secondsToGo: waiting.reduce((sum, i) => sum + expected(i.settings, i.duration), left),
+    state, setState, now, done, failed, sleepAfter, setSleepAfter, goingToSleep, stayAwake: () => setGoingToSleep(false), waiting: waiting.length, secondsToGo: waiting.reduce((sum, i) => sum + expected(i.settings, i.duration), left),
     progress: running ? (done + failed + (now ? madeOf(now.state) : 0)) / Math.max(1, items.length) : null,
   }
 }
 export type QueueHook = ReturnType<typeof useQueue>
 
 const short = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
-const PAUSES: Record<PauseMode, Msg> = { none: 'No pauses', sections: 'Each section', even: 'Evenly', own: 'Your own spots' }
 
 export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdit: (item: QueueItem) => void; onMore: () => void }) {
   const { state: { items, running, folder }, now } = queue
@@ -159,6 +167,7 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
               <p className="line-clamp-2 break-all text-foreground" title={folder}>{folder}</p>
             </div>
           )}
+          {desktop && !!(queue.waiting || running) && <SwitchField label={t('Sleep when finished')} on={queue.sleepAfter} onChange={queue.setSleepAfter} />}
           <div className="flex gap-2">
             {running ? <Button size="lg" variant="outline" className="flex-1" disabled={busy} onClick={() => void run(api.queue.stop)}><Square /> {t('Stop')}</Button>
               : queue.waiting || !queue.failed ? <Button size="lg" className="flex-1" disabled={busy || !queue.waiting} onClick={() => void run(() => api.queue.start())}><Clapperboard /> {queue.waiting > 1 ? t('Render all {n}', { n: queue.waiting }) : t('Render')}</Button>
@@ -174,22 +183,10 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
 /** As many videos as fit on the screen, and pages for the rest. */
 function List({ queue, onEdit, onRemove, onClear }: { queue: QueueHook; onEdit: (i: QueueItem) => void; onRemove: (id: string) => void; onClear: (what: 'done' | 'all') => void }) {
   const { state: { items, at } } = queue
-  const box = useRef<HTMLOListElement>(null)
-  const [fits, setFits] = useState(1)
-  useEffect(() => {
-    const el = box.current!
-    const measure = () => setFits(Math.max(1, Math.floor(el.clientHeight / (3.25 * parseFloat(getComputedStyle(document.documentElement).fontSize)))))
-    const o = new ResizeObserver(measure)
-    o.observe(el)
-    return () => o.disconnect()
-  }, [])
-  const pages = Math.max(1, Math.ceil(items.length / fits))
-  const [wanted, setPage] = useState(0)
-  const page = Math.min(wanted, pages - 1)
   // Follows the video that is being made.
   const index = items.findIndex((i) => i.id === at)
-  useEffect(() => { if (index >= 0) setPage(Math.floor(index / fits)) }, [index, fits])
-  const from = page * fits
+  const pager = usePager<HTMLOListElement>(items.length, 3.25, index)
+  const { from } = pager
   return (
     <>
       <div className="flex h-7 items-center gap-2">
@@ -199,16 +196,10 @@ function List({ queue, onEdit, onRemove, onClear }: { queue: QueueHook; onEdit: 
           <Button variant="ghost" size="sm" onClick={() => onClear('all')} disabled={items.length === 1 && index === 0}><Trash2 /> {t('Remove all')}</Button>
         </div>
       </div>
-      <ol ref={box} aria-label={t('Videos')} className="min-h-0 flex-1 overflow-hidden">
-        {items.slice(from, from + fits).map((i, n) => <Row key={i.id} n={from + n + 1} item={i} busy={i.id === at} onEdit={() => onEdit(i)} onRemove={() => onRemove(i.id)} />)}
+      <ol ref={pager.box} aria-label={t('Videos')} className="min-h-0 flex-1 overflow-hidden">
+        {items.slice(from, pager.to).map((i, n) => <Row key={i.id} n={from + n + 1} item={i} busy={i.id === at} onEdit={() => onEdit(i)} onRemove={() => onRemove(i.id)} />)}
       </ol>
-      {pages > 1 && (
-        <nav aria-label={t('Pages')} className="flex items-center justify-center gap-2 text-sm text-muted-foreground tabular-nums">
-          <Button variant="outline" size="icon-sm" aria-label={t('Previous page')} disabled={!page} onClick={() => setPage(page - 1)}><ChevronLeft /></Button>
-          {t('{a} to {b} of {c}', { a: from + 1, b: Math.min(items.length, from + fits), c: items.length })}
-          <Button variant="outline" size="icon-sm" aria-label={t('Next page')} disabled={page >= pages - 1} onClick={() => setPage(page + 1)}><ChevronRight /></Button>
-        </nav>
-      )}
+      <PagerNav {...pager} />
     </>
   )
 }
@@ -217,17 +208,7 @@ function Row({ item, n, busy, onEdit, onRemove }: { item: QueueItem; n: number; 
   const { settings: s, state: { status, error, bytes } } = item
   const { file } = item
   const video = s.output === 'video'
-  const paused = s.pauseMode !== 'none'
-  const gif = s.gif === 'whole' || s.gif === 'both' || (s.gif === 'clips' && paused)
-  const extras = [
-    video && s.preloader && t('preloader'), video && s.loop && t('loop'), s.frame !== 'none' && t('frame'), ...(video ? [paused && s.clips && t('clips'), paused && s.pictures !== 'none' && s.pictures.toUpperCase(), gif && 'GIF'] : []),
-  ].filter(Boolean)
-  const details = (!video ? [
-    screenName(s.screen), s.output === 'hero' ? t('Hero only') : t('Every section'),
-    s.shotSizes.map(sizeLabel).join(', '), s.shotFormat.toUpperCase() + (s.shotSharp ? ' 2×' : ''), ...extras.map((x) => `+ ${x}`),
-  ] : [
-    `${screenName(s.screen)} → ${s.format === 'custom' ? '' : `${FORMATS[s.format].label.split(' · ')[0]}, `}${item.width}×${item.height}`, `${s.fps} fps`, t(PAUSES[s.pauseMode]), ...extras.map((x) => `+ ${x}`),
-  ]).join(' · ')
+  const details = describe(s)
   const says = busy ? (status === 'recording' ? `${Math.floor(madeOf(item.state) * 100)}%` : status === 'finishing' ? t('Finishing') : t('Opening the page'))
     : status === 'done' ? [item.duration && secs(item.duration), !video && item.shots && t(item.shots === 1 ? '{n} picture' : '{n} pictures', { n: item.shots }), bytes && size(bytes), item.gifBytes && `GIF ${size(item.gifBytes)}`].filter(Boolean).join(' · ')
       : status === 'error' ? t('Failed') : item.duration ? secs(item.duration) : ''

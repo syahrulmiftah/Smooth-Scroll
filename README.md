@@ -84,12 +84,28 @@ Paste a list of links and choose the screens: phone, tablet, computer, or any wi
 you type. Every link is added to the queue once for each screen, all with the same
 settings.
 
+**Find all pages of a site** makes the list for you. Enter one link, and it looks at the
+site’s own list of pages (its sitemap) and at the links on that page. Many similar pages,
+such as blog posts, are folded into one row with the first of them ticked. Tick what you
+want and add it to the list. Pages that nothing links to can’t be found.
+
+### Setups
+
+Press **Setups** at the top right to save everything that is set right now under a name,
+such as “Shorts” or “Client videos”, and go back to it in one click. A setup works for one
+website and for many. It can be renamed, replaced with the current settings, or saved as
+a file to use on another computer.
+
 ### Queue
 
 Press **Render** to make everything in the queue, one video after the other. You can
 keep setting up more videos meanwhile; they join in. A video that is still waiting can
 be changed with the pencil. A link that fails doesn’t stop the rest, and you can try
 the failed ones again. The queue is remembered when you close the app.
+
+The computer stays awake while the queue is running. Turn on **Sleep when finished** to
+put it to sleep afterwards: you get a minute to say no, and the switch is off again next
+time. Computers that can’t sleep hibernate instead. (Only in the desktop app.)
 
 Every render gets a folder of its own in **Videos\Website Scroll Videos**. **Change
 folder** picks another place for new videos; the ones you have stay where they are.
@@ -133,6 +149,8 @@ AI** and copy the text for your AI app. Then ask for what you want, for example:
 
 > Take hero screenshots of these ten links, 1600 × 1200 and 1080 × 1350, in a browser frame.
 
+> Find all pages of example.com and record the five most important ones.
+
 The app itself contains no AI. Your AI app only sends it links and settings, the
 recording happens on your computer, and the app’s window doesn’t have to be open.
 
@@ -159,6 +177,7 @@ recording happens on your computer, and the app’s window doesn’t have to be 
 | `server/inpage/page.js` | Runs inside the page: finds the sections and where to stop for each. |
 | `server/inpage/clock.js` | Runs inside the page: replaces its clock, so time moves one frame at a time. |
 | `server/chrome.ts` | Opens pages and draws single frames. |
+| `server/find.ts` | Finds all pages of a website. |
 | `server/record.ts` | Measures pages, records the preview and the video. |
 | `server/tools.ts` | Downloads Chrome and ffmpeg the first time. |
 | `server/shots.ts` | Takes pictures without a video. |
@@ -217,10 +236,12 @@ dengan tombol **EN / ID** di kanan atas.
    atau JPG, dan GIF. Kalau hanya butuh gambar tanpa video, pilih **Screenshot** di kiri
    atas: hero saja atau semua bagian, dalam banyak ukuran sekaligus.
 4. Tekan **Tambah ke antrean**, lalu lanjut ke website berikutnya. Untuk banyak link
-   sekaligus, pakai **Banyak website**.
+   sekaligus, pakai **Banyak website**. **Cari semua halaman website** membuat daftar
+   halamannya dari satu link saja. Semua pengaturan bisa disimpan sebagai **Preset**.
 5. Di **Antrean**, tekan **Render**. Hasilnya ada di folder
    **Video\Website Scroll Videos**, satu folder untuk tiap website. Tekan
-   **Ganti folder** untuk menyimpan video baru di tempat lain.
+   **Ganti folder** untuk menyimpan video baru di tempat lain. Dengan **Tidurkan komputer
+   setelah selesai**, komputer akan tidur begitu semuanya selesai.
 
 ## Safety
 

@@ -9,9 +9,10 @@ import { isPictureName } from '../shared/frame'
 import { shapeOf, viewOf, type ViewKey } from '../shared/timeline'
 import { MAX_QUEUE, settingsFor, splitLinks } from '../shared/queue'
 import { backgroundFile, keepBackground } from './cover'
+import { findPages } from './find'
 import { queue, type Order } from './queue'
 import { ROOT } from './chrome'
-import { explain, openPage, pages } from './sessions'
+import { browsing, explain, openPage, pages } from './sessions'
 import { getTools, setup } from './tools'
 
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/
@@ -101,6 +102,18 @@ app.get('/api/pages/:id/:view/:file', async (c) => {
     return send(c, path.join(dir, 'page.png'), 'image/png', `${host}-full-page.png`)
   }
   return c.json({ error: 'Not found' }, 404)
+})
+
+/** All pages of a website, to choose from. */
+app.post('/api/site-pages', async (c) => {
+  const url = cleanUrl((await readJson(c)).url)
+  if (!url) return c.json({ error: 'That doesn’t look like a web address. Try something like example.com.' }, 400)
+  const { signal } = c.req.raw
+  try {
+    return c.json(await browsing.run(() => findPages(url, signal), signal))
+  } catch (e) {
+    return c.json({ error: signal.aborted ? '' : explain(e) }, 400)
+  }
 })
 
 /* Own pictures for the background of a frame */

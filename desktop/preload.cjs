@@ -13,4 +13,5 @@ contextBridge.exposeInMainWorld('desktop', {
   language: (lang) => ipcRenderer.send('language', lang),
   notify: (title, text) => ipcRenderer.send('notify', title, text),
   busy: (progress) => ipcRenderer.send('busy', progress),
+  sleep: () => ipcRenderer.invoke('sleep'),
 })

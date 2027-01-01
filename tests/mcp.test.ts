@@ -28,8 +28,17 @@ afterAll(async () => { await client.close(); site.close() })
 describe('an AI using the app', () => {
   it('is told what it can do', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_recordings', 'look_at_website', 'record_websites', 'recording_status', 'screenshot_websites'])
+    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_recordings', 'find_pages_of_website', 'look_at_website', 'record_websites', 'recording_status', 'screenshot_websites'])
   })
+
+  it('finds the pages of a site', async () => {
+    const r = await call('find_pages_of_website', { url: `${site.base}/links.html` })
+    expect(r.error, r.text).toBe(false)
+    expect(r.text).toMatch(/^10 pages on 127\.0\.0\.1/)
+    expect(r.text).toContain('6 similar pages in /work/:')
+    expect(r.text).toContain(`- ${site.base}/contact`)
+    expect((await call('find_pages_of_website', { url: 'nonsense' })).error).toBe(true)
+  }, 60000)
 
   it('sees the page and its sections', async () => {
     const r = await call('look_at_website', { url: `${site.base}/phone.html`, screen: 'phone' })
