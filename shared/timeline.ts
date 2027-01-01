@@ -4,10 +4,12 @@
  *
  * Positions are CSS pixels on the page, laid out as wide as the chosen screen.
  */
+import { calmed, progressOf, reach, type Easing } from './easing'
+
+export { ease, MOTIONS, type Bezier, type Easing, type Motion } from './easing'
 
 export const PAGE_WIDTH = 1440
 
-export type Motion = 'smooth' | 'gentle' | 'glide' | 'steady'
 export type PauseMode = 'none' | 'sections' | 'even' | 'own'
 export type FormatId = '1080p' | '4k' | '9x16' | '1x1'
 export type Aspect = '16x9' | '9x16' | '1x1'
@@ -77,14 +79,17 @@ export function shapeOf(s: Pick<Settings, 'format' | 'screen' | 'videoWidth' | '
   return { width, height, view: (known ?? `${s.screen}x${tall}`) + (s.clean ? '-clean' : '') }
 }
 
-export interface Settings {
-  motion: Motion
-  /** Curve strength in percent. 100 is the standard curve, 0 is constant speed. */
-  strength: number
+export interface Settings extends Easing {
   /** px per second */
   speed: number
+  /** Every move between two stops takes `moveTime` seconds, whatever the distance. */
+  sameTime: boolean
+  moveTime: number
   /** Seconds the frame stays still at the top, and again at the end. */
   still: number
+  /** Start with a fresh visit: the loading animation and the page's opening, then this many seconds of rest. */
+  preloader: boolean
+  preloaderHold: number
   /** Longest clip in seconds, not counting the still moments. */
   maxClip: number
   /** With a pause on each section: long pages get a longer video, so that no section is left out. */
@@ -110,8 +115,15 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   motion: 'smooth',
   strength: 100,
+  curve: [0.44, 0, 0.56, 1],
+  bounce: 20,
+  settle: 0.6,
   speed: 700,
+  sameTime: false,
+  moveTime: 1.2,
   still: 1,
+  preloader: false,
+  preloaderHold: 1,
   maxClip: 20,
   wholePage: true,
   pauseMode: 'sections',
@@ -129,7 +141,11 @@ export const DEFAULTS: Settings = {
 
 export const LIMITS = {
   strength: { min: 0, max: 200, step: 5 },
-  speed: { min: 250, max: 2000, step: 50 },
+  bounce: { min: 0, max: 60, step: 5 },
+  settle: { min: 0.2, max: 2, step: 0.1 },
+  speed: { min: 50, max: 6000, step: 10 },
+  moveTime: { min: 0.3, max: 5, step: 0.1 },
+  preloaderHold: { min: 0, max: 5, step: 0.1 },
   still: { min: 0, max: 3, step: 0.1 },
   maxClip: { min: 5, max: 30, step: 1 },
   evenCount: { min: 1, max: 8, step: 1 },
@@ -141,47 +157,14 @@ export const LIMITS = {
 
 export const MAX_OWN_STOPS = 12
 
+/** From this speed on, short moves may be quicker than usual. */
+const FAST = 2000
 /** No single move between two stops is shorter than this. */
-const MIN_LEG = 0.6
+const minLeg = (speed: number) => 0.6 * Math.min(1, FAST / speed)
 /** A clip without stops scrolls for at least this long. */
-const MIN_SCROLL_NO_STOPS = 4
+const minScrollNoStops = (speed: number) => 4 * Math.min(1, FAST / speed)
 /** When pauses fill the clip, the scrolling still gets this long in total. */
 const MIN_SCROLL_SQUEEZED = 1
-
-/* ------------------------------------------------------------------ easing */
-
-const LUT_SIZE = 2048
-const gentleLuts = new Map<number, Float64Array>()
-
-/** Position curve whose velocity is sin(pi t)^k. k = 1 is the classic sine ease. */
-function gentleLut(k: number): Float64Array {
-  let lut = gentleLuts.get(k)
-  if (!lut) {
-    lut = new Float64Array(LUT_SIZE + 1)
-    for (let i = 0; i < LUT_SIZE; i++) {
-      lut[i + 1] = lut[i] + Math.sin((Math.PI * (i + 0.5)) / LUT_SIZE) ** k
-    }
-    const total = lut[LUT_SIZE]
-    for (let i = 0; i <= LUT_SIZE; i++) lut[i] /= total
-    gentleLuts.set(k, lut)
-  }
-  return lut
-}
-
-/** Progress 0..1 at time 0..1 for one move. */
-export function ease(motion: Motion, t: number, strength = 100): number {
-  if (t <= 0) return 0
-  if (t >= 1) return 1
-  const s = Math.max(0, strength) / 100
-  if (motion === 'steady' || s === 0) return t
-  const p = 1 + 2 * s
-  if (motion === 'smooth') return t < 0.5 ? 0.5 * (2 * t) ** p : 1 - 0.5 * (2 - 2 * t) ** p
-  if (motion === 'glide') return 1 - (1 - t) ** p
-  const lut = gentleLut(s)
-  const x = t * LUT_SIZE
-  const i = Math.floor(x)
-  return lut[i] + (lut[i + 1] - lut[i]) * (x - i)
-}
 
 /* ---------------------------------------------------------------- timeline */
 
@@ -194,6 +177,8 @@ export interface Segment {
   to: number
   /** For a pause or a move, the index in `stops` it sits on or travels to. -1 for the ends. */
   stop: number
+  /** Going past the start, or past the goal, would run into the top or the bottom of the page. */
+  calm?: [boolean, boolean]
 }
 
 export interface Timeline {
@@ -205,11 +190,10 @@ export interface Timeline {
   pageEnd: number
   /** Stops that made it into the video, sorted. */
   stops: number[]
-  motion: Motion
-  strength: number
+  easing: Easing
 }
 
-type TimingSettings = Pick<Settings, 'motion' | 'strength' | 'speed' | 'still' | 'maxClip' | 'pauseLength'>
+type TimingSettings = Easing & Pick<Settings, 'speed' | 'sameTime' | 'moveTime' | 'still' | 'maxClip' | 'pauseLength'>
 
 /** The longest clip doesn't count while every section has to be shown. */
 export const showsAll = (s: Pick<Settings, 'pauseMode' | 'wholePage'>) => s.pauseMode === 'sections' && s.wholePage
@@ -217,47 +201,55 @@ export const showsAll = (s: Pick<Settings, 'pauseMode' | 'wholePage'>) => s.paus
 export const pageEndFor = (pageHeight: number, viewHeight: number) => Math.max(0, pageHeight - viewHeight)
 
 /** Where the video stops scrolling: the bottom of the page or the clip limit. */
-export const scrollEnd = (pageEnd: number, s: Pick<Settings, 'speed' | 'maxClip'>) =>
-  Math.min(pageEnd, s.speed * s.maxClip)
+export const scrollEnd = (pageEnd: number, s: Pick<Settings, 'speed' | 'maxClip'> & { sameTime?: boolean }) =>
+  s.sameTime ? pageEnd : Math.min(pageEnd, s.speed * s.maxClip)
 
 export function buildTimeline(s: TimingSettings, pageEnd: number, wanted: number[], endAt?: number): Timeline {
   const end = Math.min(scrollEnd(pageEnd, s), endAt ?? Infinity)
   const stops = [...new Set(wanted)].filter((y) => y > 0 && y < end).sort((a, b) => a - b)
   const points = [0, ...stops, end]
 
-  let legs = end > 0 ? points.slice(1).map((y, i) => Math.max(MIN_LEG, (y - points[i]) / s.speed)) : []
-  const pauses = stops.length * s.pauseLength
+  let legs = end > 0 ? points.slice(1).map((y, i) => (s.sameTime ? s.moveTime : Math.max(minLeg(s.speed), (y - points[i]) / s.speed))) : []
+  // A spring needs some time to come to rest. Like the pauses, that isn't scrolling.
+  const rest = s.motion === 'spring' ? s.settle : 0
+  const pauses = stops.length * s.pauseLength + legs.length * rest
   const natural = legs.reduce((a, b) => a + b, 0)
   let scroll = natural
-  if (legs.length && !stops.length) scroll = Math.max(MIN_SCROLL_NO_STOPS, scroll)
+  if (legs.length && !stops.length) scroll = Math.max(minScrollNoStops(s.speed), scroll)
   // Pauses keep their length; the scrolling between them gives way.
   if (scroll + pauses > s.maxClip) scroll = Math.max(MIN_SCROLL_SQUEEZED, s.maxClip - pauses)
   if (natural > 0) legs = legs.map((d) => (d * scroll) / natural)
 
+  const easing: Easing = { motion: s.motion, strength: s.strength, curve: s.curve, bounce: s.bounce, settle: s.settle }
   const segments: Segment[] = []
   let t = 0
   const push = (kind: Segment['kind'], len: number, from: number, to: number, stop: number) => {
     if (len <= 0) return
-    segments.push({ kind, start: t, end: t + len, from, to, stop })
+    const [low, high] = kind === 'move' ? reach(easing, len) : [0, 1]
+    const at = (p: number) => from + (to - from) * p
+    const calm = [at(low), at(high)].map((y) => y < 0 || y > pageEnd) as [boolean, boolean]
+    segments.push({ kind, start: t, end: t + len, from, to, stop, ...(calm.some(Boolean) && { calm }) })
     t += len
   }
   push('hold', s.still, 0, 0, -1)
   legs.forEach((len, i) => {
     const last = i === legs.length - 1
-    push('move', len, points[i], points[i + 1], last ? -1 : i)
+    push('move', len + rest, points[i], points[i + 1], last ? -1 : i)
     if (!last) push('hold', s.pauseLength, points[i + 1], points[i + 1], i)
   })
   push('hold', s.still, end, end, -1)
 
-  return { segments, duration: t, end, pageEnd, stops, motion: s.motion, strength: s.strength }
+  return { segments, duration: t, end, pageEnd, stops, easing }
 }
+
+const progressIn = (tl: Timeline, seg: Segment, t: number, seconds: number) => progressOf(seg.calm ? calmed(tl.easing, seg.calm) : tl.easing, t, seconds)
 
 /** Scroll position at a moment in the video. */
 export function positionAt(tl: Timeline, time: number): number {
   for (const seg of tl.segments) {
     if (time <= seg.end) {
       if (seg.kind === 'hold') return seg.from
-      const p = ease(tl.motion, (time - seg.start) / (seg.end - seg.start), tl.strength)
+      const p = progressIn(tl, seg, (time - seg.start) / (seg.end - seg.start), seg.end - seg.start)
       return seg.from + (seg.to - seg.from) * p
     }
   }
@@ -266,7 +258,7 @@ export function positionAt(tl: Timeline, time: number): number {
 
 export interface FramePlan {
   segment: Segment
-  /** Eased progress through the segment, 0..1. Always 0 while holding. */
+  /** Eased progress through the segment, from 0 to 1 and sometimes a little past it. Always 0 while holding. */
   progress: number
 }
 
@@ -282,7 +274,7 @@ export function planFrames(tl: Timeline, fps: number): FramePlan[] {
     for (let f = a; f < b; f++) {
       out.push({
         segment,
-        progress: segment.kind === 'hold' ? 0 : ease(tl.motion, (f - a + 1) / (b - a + 1), tl.strength),
+        progress: segment.kind === 'hold' ? 0 : progressIn(tl, segment, (f - a + 1) / (b - a + 1), segment.end - segment.start),
       })
     }
   }
@@ -319,7 +311,7 @@ export function sectionStops(
   sections: Section[],
   viewHeight: number,
   pageEnd: number,
-  s: Pick<Settings, 'speed' | 'maxClip'>,
+  s: Pick<Settings, 'speed' | 'maxClip'> & { sameTime?: boolean },
 ): { stops: number[]; endAt?: number } {
   const end = scrollEnd(pageEnd, s)
   const cut = end < pageEnd
@@ -361,11 +353,17 @@ export function timelineFor(
   if (s.pauseMode === 'sections') {
     const timing = showsAll(s) ? { ...s, maxClip: Infinity } : s
     const { stops, endAt } = sectionStops(page.sections, viewHeight, pageEnd, timing)
+    if (!stops.length) return buildTimeline({ ...timing, sameTime: false }, pageEnd, stops, endAt)
+    // Moves of a fixed length can't be hurried, so a clip that gets too long ends at an earlier section.
+    const each = s.moveTime + (s.motion === 'spring' ? s.settle : 0) + s.pauseLength
+    const moves = s.sameTime ? Math.max(1, Math.floor((timing.maxClip + s.pauseLength) / each)) : Infinity
+    if (stops.length >= moves) return buildTimeline(timing, pageEnd, stops.slice(0, moves - 1), stops[moves - 1])
     return buildTimeline(timing, pageEnd, stops, endAt)
   }
   if (s.pauseMode === 'even') return buildTimeline(s, pageEnd, evenStops(s.evenCount, scrollEnd(pageEnd, s)))
-  if (s.pauseMode === 'own') return buildTimeline(s, pageEnd, own.map(Math.round))
-  return buildTimeline(s, pageEnd, [])
+  if (s.pauseMode === 'own' && own.length) return buildTimeline(s, pageEnd, own.map(Math.round))
+  // Without stops there is a single move, and that takes as long as the page is.
+  return buildTimeline({ ...s, sameTime: false }, pageEnd, [])
 }
 
 /* ------------------------------------------------------------------- shots */

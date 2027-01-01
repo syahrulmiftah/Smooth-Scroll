@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import ffmpegPath from 'ffmpeg-static'
 import { DATA } from './chrome'
@@ -74,6 +75,13 @@ export class Encoder {
     this.p.kill()
     return this.closed
   }
+}
+
+/** Puts videos that were encoded the same way after each other, without encoding them again. */
+export async function join(files: string[], out: string, signal?: AbortSignal) {
+  const list = `${out}.txt`
+  await writeFile(list, files.map((f) => `file '${f.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`).join('\n'))
+  await ffmpeg(['-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v', '-c', 'copy', '-movflags', '+faststart', out], signal)
 }
 
 /** Copies frames `from` up to `to` into a file of their own, as they are. `from` has to be one of the encoder's cuts. */

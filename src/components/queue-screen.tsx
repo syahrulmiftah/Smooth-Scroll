@@ -207,7 +207,7 @@ function List({ queue, onEdit, onRemove, onClear }: { queue: QueueHook; onEdit: 
 function Row({ item, n, busy, onEdit, onRemove }: { item: QueueItem; n: number; busy: boolean; onEdit: () => void; onRemove: () => void }) {
   const { settings: s, state: { status, error, bytes } } = item
   const { file } = item
-  const extras = s.pauseMode === 'none' ? [] : [s.clips && t('clips'), s.pictures !== 'none' && s.pictures.toUpperCase()].filter(Boolean)
+  const extras = [s.preloader && t('preloader'), ...(s.pauseMode === 'none' ? [] : [s.clips && t('clips'), s.pictures !== 'none' && s.pictures.toUpperCase()])].filter(Boolean)
   const details = [
     `${screenName(s.screen)} → ${s.format === 'custom' ? '' : `${FORMATS[s.format].label.split(' · ')[0]}, `}${item.width}×${item.height}`, `${s.fps} fps`, t(PAUSES[s.pauseMode]), ...extras.map((x) => `+ ${x}`),
   ].join(' · ')

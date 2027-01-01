@@ -124,6 +124,7 @@
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden'] })
     style()
   }
+  ws.sweep = () => { if (cleaning) sweep() }
   ws.sweepNow = () => { if (cleaning) { dirty = true; calls = 0; sweep() } }
 
   /** Nothing on the page may pull the frame off its stop. */
@@ -511,6 +512,8 @@
     const root = document.querySelector('#main[data-framer-hydrate-v2]')
     return !!root && !Object.keys(root).some((k) => k.startsWith('__react'))
   }
+  /** For recording the intro: is it still going on? */
+  ws.busy = () => asleep() || covered()
   /** Wait for the intro to be over, and for what comes in after it. */
   ws.intro = async (max = 12000) => {
     const t0 = Date.now()

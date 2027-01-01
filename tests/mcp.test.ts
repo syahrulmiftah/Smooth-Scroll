@@ -54,7 +54,20 @@ describe('an AI using the app', () => {
     for (const f of files) expect(await ffmpeg(['-i', f, '-f', 'null', '-'])).toMatch(/400x600/)
   }, 120000)
 
+  it('can use its own curve, the same time per move, and the loading animation', async () => {
+    let r = await call('record_websites', {
+      urls: [`${site.base}/preloader.html`], video_size: { width: 480, height: 270 }, fps: 30, motion: 'custom', bezier: [0.3, 0, 0.1, 1], seconds_per_move: 0.4, pause_seconds: 0.3, still_seconds: 0, record_preloader: true, preloader_hold_seconds: 0.2,
+    })
+    const id = /id "([^"]+)"/.exec(r.text)?.[1]
+    while (/^Still working/.test(r.text)) r = await call('recording_status', { id })
+    // Two moves and a pause, and about two and a half seconds of loading before them.
+    const length = +/done, ([\d.]+) s/.exec(r.text)![1]
+    expect(length).toBeGreaterThan(1.1 + 2)
+    expect(length).toBeLessThan(1.1 + 3.2)
+  }, 90000)
+
   it('gets a clear answer when something is wrong', async () => {
+    expect((await call('record_websites', { urls: ['a.com'], motion: 'custom' })).text).toContain('bezier')
     expect(await call('record_websites', { urls: ['nope'] })).toMatchObject({ error: true, text: expect.stringContaining('nope') })
     expect((await call('record_websites', { urls: ['a.com', 'b.com'], pauses: 'own', stops: [100] })).text).toContain('one link')
     expect((await call('record_websites', { urls: ['a.com'], screens: [100] }).catch((e: Error) => ({ error: true, text: e.message }))).error).toBe(true)

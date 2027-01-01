@@ -53,12 +53,14 @@ export function SettingsPanel({ s, set, stops, many, picture, onReset, children 
   return (
     <section aria-label={t('Pauses, format and extras')} className="flex min-h-0 flex-col rounded-xl border bg-card p-3">
       <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 gap-3">
-        <TabsList className="w-full">
+        <TabsList className="w-full [&>button]:gap-1 [&>button]:px-1 [&>button]:text-xs">
           <TabsTrigger value="pauses">{t('Pauses')}</TabsTrigger>
+          <TabsTrigger value="ends">{t('Start & end')}{s.preloader && <On />}</TabsTrigger>
           <TabsTrigger value="format">{t('Format')}</TabsTrigger>
-          <TabsTrigger value="extras">{t('Extras')}{(s.clips || s.pictures !== 'none') && mode !== 'none' && <i className="size-1.5 rounded-full bg-stop" aria-hidden />}</TabsTrigger>
+          <TabsTrigger value="extras">{t('Extras')}{(s.clips || s.pictures !== 'none') && mode !== 'none' && <On />}</TabsTrigger>
         </TabsList>
         <TabsContent value="pauses" className="panel -mx-1 space-y-4 px-1"><PausesTab s={s} set={set} mode={mode} stops={stops} /></TabsContent>
+        <TabsContent value="ends" className="panel -mx-1 space-y-4 px-1"><EndsTab s={s} set={set} /></TabsContent>
         <TabsContent value="format" className="panel -mx-1 space-y-4 px-1"><FormatTab s={s} set={set} many={many} /></TabsContent>
         <TabsContent value="extras" className="panel -mx-1 space-y-4 px-1">
           <ExtrasTab s={s} set={set} off={mode === 'none'} />
@@ -78,6 +80,29 @@ export function SettingsPanel({ s, set, stops, many, picture, onReset, children 
     </section>
   )
 }
+
+/** Something in this tab is switched on. */
+const On = () => <i className="size-1.5 rounded-full bg-stop" aria-hidden />
+
+const EndsTab = ({ s, set }: Part) => (
+  <>
+    <div className="space-y-3">
+      <SwitchField
+        label={t('Record the preloader')} on={s.preloader} onChange={(preloader) => set({ preloader })}
+        help={t('Starts with a fresh visit: the loading animation and how the page opens, then the scrolling.')}
+      />
+      {s.preloader && (
+        <>
+          <SliderField label={t('Delay after it')} value={s.preloaderHold} shown={secs(s.preloaderHold)} limits={LIMITS.preloaderHold} onChange={(preloaderHold) => set({ preloaderHold })} />
+          <Help>{t('The preview here shows only the scrolling part.')}</Help>
+        </>
+      )}
+    </div>
+    <div className="border-t pt-4">
+      <SliderField label={t('Still at top and end')} value={s.still} shown={secs(s.still)} limits={LIMITS.still} onChange={(still) => set({ still })} />
+    </div>
+  </>
+)
 
 function PausesTab({ s, set, mode, stops }: Part & { mode: PauseMode; stops?: Stops }) {
   const none = stops?.timeline && mode === 'sections' && !stops.timeline.stops.length

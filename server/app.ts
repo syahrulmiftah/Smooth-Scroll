@@ -4,7 +4,8 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { createReadStream, statSync } from 'node:fs'
 import { Hono, type Context } from 'hono'
-import { DEFAULTS, FORMATS, LIMITS, shapeOf, viewOf, type Settings, type ViewKey } from '../shared/timeline'
+import { cleanSettings } from '../shared/settings'
+import { shapeOf, viewOf, type ViewKey } from '../shared/timeline'
 import { MAX_QUEUE, settingsFor, splitLinks } from '../shared/queue'
 import { queue, type Order } from './queue'
 import { ROOT } from './chrome'
@@ -12,29 +13,6 @@ import { explain, openPage, pages } from './sessions'
 import { getTools, setup } from './tools'
 
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/
-
-/** Only settings the sliders can produce get through. */
-export function cleanSettings(raw: unknown): Settings {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const pick = <T>(v: unknown, all: readonly T[], d: T) => (all.includes(v as T) ? (v as T) : d)
-  const num = (k: keyof typeof LIMITS) => {
-    const v = Number(r[k])
-    return Number.isFinite(v) ? Math.min(LIMITS[k].max, Math.max(LIMITS[k].min, v)) : DEFAULTS[k]
-  }
-  return {
-    motion: pick(r.motion, ['smooth', 'gentle', 'glide', 'steady'] as const, DEFAULTS.motion),
-    pauseMode: pick(r.pauseMode, ['none', 'sections', 'even', 'own'] as const, DEFAULTS.pauseMode),
-    format: pick(r.format, [...Object.keys(FORMATS), 'custom'] as Settings['format'][], DEFAULTS.format),
-    fps: pick(r.fps, [60, 30] as const, DEFAULTS.fps),
-    strength: num('strength'), speed: num('speed'), still: num('still'), maxClip: num('maxClip'),
-    evenCount: Math.round(num('evenCount')), pauseLength: num('pauseLength'),
-    screen: Math.round(num('screen')), videoWidth: Math.round(num('videoWidth')), videoHeight: Math.round(num('videoHeight')),
-    clean: typeof r.clean === 'boolean' ? r.clean : DEFAULTS.clean,
-    wholePage: typeof r.wholePage === 'boolean' ? r.wholePage : DEFAULTS.wholePage,
-    clips: typeof r.clips === 'boolean' ? r.clips : DEFAULTS.clips,
-    pictures: pick(r.pictures, ['none', 'png', 'jpg'] as const, DEFAULTS.pictures),
-  }
-}
 
 export function cleanUrl(raw: unknown): string | null {
   const text = String(raw ?? '').trim()

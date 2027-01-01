@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { DEFAULTS, FORMATS, LIMITS, shapeOf, type Settings } from '../../shared/timeline'
+import { cleanCurve, type Bezier } from '../../shared/easing'
+import { cleanSettings } from '../../shared/settings'
+import { DEFAULTS, LIMITS, shapeOf, type Settings } from '../../shared/timeline'
 
 const read = (key: string): unknown => {
   try {
@@ -17,25 +19,12 @@ const write = (key: string, v: unknown) => {
 }
 
 function load(): Settings {
-  const s = { ...DEFAULTS }
   const saved = read('scroll.settings') as Partial<Settings> | null
-  if (!saved || typeof saved !== 'object') return s
-  for (const k of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
-    const v = saved[k]
-    if (typeof v === 'number' && v >= LIMITS[k].min && v <= LIMITS[k].max) s[k] = v
-  }
-  if (saved.motion && ['smooth', 'gentle', 'glide', 'steady'].includes(saved.motion)) s.motion = saved.motion
+  const s = cleanSettings(saved)
   // Own stops belong to one page, so that mode isn't carried over.
   // Settings from before "every section" existed say "none" only because that was the default.
-  const old = typeof saved.wholePage !== 'boolean'
-  if (saved.pauseMode && ['none', 'sections', 'even'].includes(saved.pauseMode) && !(old && saved.pauseMode === 'none')) s.pauseMode = saved.pauseMode
-  if (typeof saved.wholePage === 'boolean') s.wholePage = saved.wholePage
-  if (typeof saved.clean === 'boolean') s.clean = saved.clean
-  if (typeof saved.clips === 'boolean') s.clips = saved.clips
-  if (saved.pictures && ['none', 'png', 'jpg'].includes(saved.pictures)) s.pictures = saved.pictures
-  if (saved.format && (saved.format in FORMATS || saved.format === 'custom')) s.format = saved.format
-  if (saved.fps === 30 || saved.fps === 60) s.fps = saved.fps
-  return s
+  const old = typeof saved?.wholePage !== 'boolean'
+  return { ...s, pauseMode: s.pauseMode === 'own' || (old && s.pauseMode === 'none') ? DEFAULTS.pauseMode : s.pauseMode }
 }
 
 export function useSettings() {
@@ -57,6 +46,20 @@ export function useListPrefs() {
   return [prefs, setPrefs] as const
 }
 
+export interface OwnCurve { name: string; curve: Bezier }
+/** Curves that were saved with a name. */
+export function useOwnCurves() {
+  const [curves, setCurves] = useState<OwnCurve[]>(() => {
+    const v = read('scroll.curves')
+    return (Array.isArray(v) ? v : []).flatMap((c: Partial<OwnCurve> | null) => {
+      const curve = cleanCurve(c?.curve)
+      return curve && typeof c?.name === 'string' && c.name ? [{ name: c.name, curve }] : []
+    })
+  })
+  useEffect(() => write('scroll.curves', curves), [curves])
+  return [curves, setCurves] as const
+}
+
 export const lastUrl = {
   get: () => (typeof read('scroll.url') === 'string' ? (read('scroll.url') as string) : ''),
   set: (u: string) => write('scroll.url', u),
@@ -66,6 +69,8 @@ export const lastUrl = {
 type Speeds = Record<string, number>
 const FIRST_GUESS: Speeds = { '1080p': 50, '4k': 170, '9x16': 75, '1x1': 45 }
 const OPENING = 5
+/** A usual loading animation, in seconds, until it has been recorded. */
+const PRELOADER = 4
 /** Pages take this long to load here, on average. */
 export const loadTime = {
   get: () => { const v = read('scroll.load'); return typeof v === 'number' && v > 0 ? v : 35 },
@@ -78,7 +83,7 @@ export const speed = {
   estimate: (s: Settings, duration: number) => {
     const { width, height } = shapeOf(s)
     const known = read('scroll.speed') as Speeds | null
-    return OPENING + (duration * s.fps * (known?.[kind(s)] ?? FIRST_GUESS[s.format] ?? 15 + (width * height) / 55_000)) / 1000
+    return OPENING + ((duration + (s.preloader ? PRELOADER + s.preloaderHold : 0)) * s.fps * (known?.[kind(s)] ?? FIRST_GUESS[s.format] ?? 15 + (width * height) / 55_000)) / 1000
   },
   learn: (s: Settings, frames: number, seconds: number) => {
     const known = (read('scroll.speed') as Speeds | null) ?? {}

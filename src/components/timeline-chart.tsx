@@ -18,7 +18,7 @@ function Chart({ timeline: tl, onScrub }: { timeline: Timeline; onScrub: () => v
   const path = useMemo(() => {
     // Segment edges are always included, so pauses have sharp corners.
     const times = new Set<number>()
-    for (const s of tl.segments) for (let i = 0; i <= (s.kind === 'move' ? 32 : 1); i++) times.add(s.start + ((s.end - s.start) * i) / (s.kind === 'move' ? 32 : 1))
+    for (const s of tl.segments) for (let i = 0, n = s.kind === 'move' ? 48 : 1; i <= n; i++) times.add(s.start + ((s.end - s.start) * i) / n)
     return 'M' + [...times].sort((a, b) => a - b).map((at) => `${((at / tl.duration) * 1000).toFixed(2)} ${top(positionAt(tl, at)).toFixed(2)}`).join('L')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tl])

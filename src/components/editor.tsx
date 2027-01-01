@@ -253,7 +253,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
   const sharp = settings.screen <= 500 ? 2 : 1
 
   return (
-    <main className={cn('grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)_17.5rem] gap-3', !active && 'hidden')}>
+    <main className={cn('grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)_19rem] gap-3', !active && 'hidden')}>
       <section aria-label={t('Motion')} className="panel rounded-xl border bg-card p-3"><MotionPanel s={settings} set={set} /></section>
 
       <section aria-label={t('Preview')} className="flex min-h-0 min-w-0 flex-col gap-3 rounded-xl border bg-card p-3">
@@ -302,7 +302,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-xs leading-4.5 [&_dd]:text-right [&_dd]:font-medium [&_dd]:tabular-nums [&_dt]:text-muted-foreground">
           <dt>{t('Video')}</dt><dd>{format.width}×{format.height}, {settings.fps} fps</dd>
           <dt>{t('Length')}</dt>
-          <dd>{timeline ? [secs(timeline.duration), timeline.stops.length && t(timeline.stops.length === 1 ? '{n} pause' : '{n} pauses', { n: timeline.stops.length })].filter(Boolean).join(', ') : '–'}</dd>
+          <dd>{timeline ? [secs(timeline.duration), timeline.stops.length && t(timeline.stops.length === 1 ? '{n} pause' : '{n} pauses', { n: timeline.stops.length })].filter(Boolean).join(', ') + (settings.preloader ? ` + ${t('preloader')}` : '') : '–'}</dd>
           <dt>{t('To make')}</dt>
           <dd>{timeline ? `${about(speed.estimate(settings, timeline.duration))}, ≈ ${size((BYTES[settings.format] ?? 250_000 + format.width * format.height * 0.35) * timeline.duration * (settings.fps === 60 ? 1 : 0.7))}` : '–'}</dd>
         </dl>

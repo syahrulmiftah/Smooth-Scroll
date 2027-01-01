@@ -37,7 +37,7 @@ describe('Indonesian', () => {
   })
 
   it('has no text that nothing uses', () => {
-    const all = [...code('src/components'), ...code('src/lib').filter((s) => !s.includes('export const ID')), ...code('src').slice(0, 2), ...code('server'), ...code('desktop')].join('\n')
+    const all = [...code('src/components'), ...code('src/lib').filter((s) => !s.includes('export const ID')), ...code('src').slice(0, 2), ...code('server'), ...code('desktop'), ...code('shared')].join('\n')
     const unused = Object.keys(ID).filter((k) => !all.includes(k) && !all.includes(k.split(/\{\w+\}/).sort((a, b) => b.length - a.length)[0]))
     expect(unused).toEqual([])
     expect(t('{n} videos', { n: 3 })).toBe('3 video')

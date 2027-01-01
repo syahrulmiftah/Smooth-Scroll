@@ -183,6 +183,21 @@ export class Tab {
     ])
   }
 
+  /**
+   * Opens the page once more, as somebody who was never there would see it. This time its clock
+   * stands still from the very first moment. Files come out of the cache, so nothing is late.
+   */
+  async refresh(url: string) {
+    await this.stopPump()
+    this.frozen = true
+    this.loading = true
+    await this.page.evaluateOnNewDocument('__clk.freeze(); if (window.top === window) try { sessionStorage.clear(); localStorage.clear() } catch {}')
+    await this.cdp.send('Network.clearBrowserCookies').catch(() => {})
+    await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    for (const until = performance.now() + 15000; this.loading && performance.now() < until;) await new Promise((r) => setTimeout(r, 30))
+    await this.quiet(4000)
+  }
+
   /** From here on, time in the page only moves by tick(). */
   async freeze() {
     this.frozen = true

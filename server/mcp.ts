@@ -6,9 +6,10 @@ import path from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
+import { cleanCurve } from '../shared/easing'
 import { MAX_QUEUE, settingsFor } from '../shared/queue'
 import {
-  DEFAULTS, FORMATS, LIMITS, MAX_OWN_STOPS, pageEndFor, sectionStops, shapeOf, viewOf, type FormatId, type Settings,
+  DEFAULTS, FORMATS, LIMITS, MAX_OWN_STOPS, MOTIONS, pageEndFor, sectionStops, shapeOf, viewOf, type FormatId, type Settings,
 } from '../shared/timeline'
 import { version } from '../package.json'
 import { cleanUrl } from './app'
@@ -96,9 +97,15 @@ function create() {
       pause_seconds: within('pauseLength').default(DEFAULTS.pauseLength),
       pause_count: within('evenCount').int().default(DEFAULTS.evenCount).describe('Only for even.'),
       stops: z.array(z.number().min(0)).max(MAX_OWN_STOPS).optional().describe('Only for own, with one link and one screen: scroll positions in page pixels, as given by look_at_website for that same screen and video_size.'),
-      motion: z.enum(['smooth', 'gentle', 'glide', 'steady']).default(DEFAULTS.motion).describe('smooth: eases in and out. gentle: softer. glide: starts fast and settles. steady: constant speed.'),
-      curve_strength: within('strength').default(DEFAULTS.strength).describe('Percent. 0 is constant speed, 100 the standard curve, 200 much softer starts and stops.'),
+      motion: z.enum(MOTIONS).default(DEFAULTS.motion).describe('smooth: eases in and out. gentle: softer. glide: starts fast and settles. steady: constant speed. custom: the curve in bezier. spring: goes slightly past each stop and settles.'),
+      curve_strength: within('strength').default(DEFAULTS.strength).describe('Percent, for smooth, gentle and glide. 0 is constant speed, 100 the standard curve, 200 much softer starts and stops.'),
+      bezier: z.array(z.number()).length(4).optional().describe('Only for custom: x1, y1, x2, y2 as in CSS cubic-bezier(), such as [0.44, 0, 0.56, 1]. x from 0 to 1, y from -0.5 to 1.5.'),
+      bounce: within('bounce').default(DEFAULTS.bounce).describe('Only for spring, in percent. 0 never goes past the stop.'),
+      settle_seconds: within('settle').default(DEFAULTS.settle).describe('Only for spring: time to come to rest at each stop.'),
       speed: within('speed').default(DEFAULTS.speed).describe('Page pixels per second.'),
+      seconds_per_move: within('moveTime').optional().describe('Every move between two stops takes this long, whatever the distance. Replaces speed while there are pauses.'),
+      record_preloader: z.boolean().default(false).describe('Start with a fresh visit to the site: its loading animation and how the page opens. Then the scrolling begins.'),
+      preloader_hold_seconds: within('preloaderHold').default(DEFAULTS.preloaderHold).describe('Only with record_preloader: how long the page rests after it has opened.'),
       max_seconds: within('maxClip').optional().describe(`Longest scroll. Longer pages are cut there; raise the speed to fit more of the page. If left out, pauses "sections" shows the whole page however long that takes, and the others use ${DEFAULTS.maxClip}.`),
       still_seconds: within('still').default(DEFAULTS.still).describe('How long the video holds still at the top, and again at the end.'),
       fps: z.union([z.literal(60), z.literal(30)]).default(DEFAULTS.fps),
@@ -114,11 +121,13 @@ function create() {
     const widths = [...new Set(a.screens.map(widthOf))]
     if (urls.length * widths.length > MAX_QUEUE) return failed(`That is ${urls.length * widths.length} videos. ${MAX_QUEUE} at a time is the most.`)
     if (a.pauses === 'own' && (urls.length > 1 || widths.length > 1 || !a.stops?.length)) return failed('Own stops need exactly one link, one screen and at least one position in stops.')
+    if (a.motion === 'custom' && !a.bezier) return failed('The motion "custom" needs four numbers in bezier.')
     const problem = await tools()
     if (problem) return problem
     const own = typeof a.video_size === 'object'
     const s: Settings = {
-      motion: a.motion, strength: a.curve_strength, speed: a.speed, still: a.still_seconds, maxClip: a.max_seconds ?? DEFAULTS.maxClip, wholePage: a.max_seconds === undefined,
+      motion: a.motion, strength: a.curve_strength, curve: cleanCurve(a.bezier) ?? DEFAULTS.curve, bounce: a.bounce, settle: a.settle_seconds,
+      speed: a.speed, sameTime: a.seconds_per_move !== undefined, moveTime: a.seconds_per_move ?? DEFAULTS.moveTime, preloader: a.record_preloader, preloaderHold: a.preloader_hold_seconds, still: a.still_seconds, maxClip: a.max_seconds ?? DEFAULTS.maxClip, wholePage: a.max_seconds === undefined,
       pauseMode: a.pauses, evenCount: a.pause_count, pauseLength: a.pause_seconds, fps: a.fps, clean: a.hide_banners, clips: a.section_clips, pictures: a.section_pictures, screen: widths[0],
       format: typeof a.video_size === 'object' ? 'custom' : a.video_size === 'fit' ? DEFAULTS.format : a.video_size,
       videoWidth: typeof a.video_size === 'object' ? a.video_size.width : DEFAULTS.videoWidth,

@@ -1,9 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { LIMITS } from '../../shared/timeline'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { t } from '@/lib/i18n'
+import { count } from '@/lib/utils-format'
 import { cn } from '@/lib/utils'
 
 export function Heading({ children, value }: { children: ReactNode; value?: ReactNode }) {
@@ -40,12 +43,42 @@ export function SliderField(p: {
   )
 }
 
+/** Speeds on the slider. The steps grow along with the speed, so slow ones can be set precisely. */
+const SPEEDS: number[] = []
+for (let v: number = LIMITS.speed.min; v <= LIMITS.speed.max; v += v < 300 ? 10 : v < 1000 ? 25 : v < 2000 ? 50 : 100) SPEEDS.push(v)
+const nearest = (v: number) => SPEEDS.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(SPEEDS[best] - v) ? i : best), 0)
+
+/** A slider for the speed, and a box to type an exact number in. */
+export function SpeedField({ label, box, value, onChange }: { label: string; /** Says what goes in the box. */ box: string; value: number; onChange: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null)
+  const done = () => {
+    const n = Number(text?.replace(/\D/g, ''))
+    if (n) onChange(Math.min(LIMITS.speed.max, Math.max(LIMITS.speed.min, n)))
+    setText(null)
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <Heading>{label}</Heading>
+        <label className="flex items-center gap-1 text-sm leading-5 text-muted-foreground tabular-nums">
+          <Input
+            aria-label={box} inputMode="numeric" value={text ?? count(value)} onChange={(e) => setText(e.target.value)} onFocus={(e) => e.target.select()} onBlur={done}
+            onKeyDown={(e) => e.key === 'Enter' && done()} className="h-5 w-12 rounded px-1 py-0 text-right text-sm text-foreground md:text-sm"
+          />
+          {t('px/s')}
+        </label>
+      </div>
+      <Slider aria-label={label} aria-valuetext={`${count(value)} ${t('px/s')}`} value={[nearest(value)]} min={0} max={SPEEDS.length - 1} step={1} onValueChange={([i]) => onChange(SPEEDS[i])} />
+    </div>
+  )
+}
+
 export const picked = 'data-[state=on]:border-stop data-[state=on]:bg-stop/12 data-[state=on]:text-foreground'
 
 export function Choice<T extends string>(p: {
   label: string
   value: T
-  options: { value: T; label: string; icon?: ReactNode }[]
+  options: { value: T; label: string; icon?: ReactNode; title?: string }[]
   onChange: (v: T) => void
   help?: string
   columns?: 2 | 3
@@ -60,7 +93,7 @@ export function Choice<T extends string>(p: {
         type="single" variant="outline" size="sm" spacing={1.5} aria-label={p.label} value={p.value} disabled={p.disabled}
         onValueChange={(v) => v && p.onChange(v as T)} className={cn('grid w-full', p.columns === 3 ? 'grid-cols-3' : 'grid-cols-2')}
       >
-        {p.options.map((o) => <ToggleGroupItem key={o.value} value={o.value} className={cn('w-full', picked)}>{o.icon}{o.label}</ToggleGroupItem>)}
+        {p.options.map((o) => <ToggleGroupItem key={o.value} value={o.value} title={o.title} className={cn('w-full', picked)}>{o.icon}{o.label}</ToggleGroupItem>)}
       </ToggleGroup>
       {p.help && <Help>{p.help}</Help>}
     </div>

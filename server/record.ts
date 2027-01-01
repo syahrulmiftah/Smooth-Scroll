@@ -163,6 +163,49 @@ async function openStepped(url: string, v: View, scale: number, signal?: AbortSi
   }
 }
 
+/** The intro is given up on after this long, in seconds. */
+const LONGEST_INTRO = 12
+/** Without a loading animation by now, in seconds, there won't be one. */
+const NO_INTRO = 1.3
+
+/** Refreshes the page and records how it opens, until `hold` seconds after its loading animation. */
+async function recordIntro(tab: Tab, url: string, o: { file: string; fps: number; width: number; height: number; hold: number; signal?: AbortSignal; onFrame?: (jpeg: Buffer) => void }) {
+  const dt = 1000 / o.fps
+  const enc = new Encoder(o)
+  let frames = 0
+  try {
+    await tab.refresh(url)
+    await tab.run('__ws.tame()')
+    let last: Buffer | null = null
+    let seen = false
+    let calm = 0
+    let painted = false
+    for (let i = 0; i < (LONGEST_INTRO + o.hold) * o.fps; i++) {
+      o.signal?.throwIfAborted()
+      await tab.tick(dt, '__ws.sweep(); __clk.videos()')
+      last = (await settledFrame(tab, dt)) ?? last
+      // Nobody wants to look at an empty window first.
+      painted ||= i > 2 * o.fps || await tab.run<boolean>('performance.getEntriesByType("paint").length > 0')
+      if (!painted || !last) continue
+      await enc.write(last)
+      frames++
+      o.onFrame?.(last)
+      if (i % 3 === 0) {
+        const busy = frames < LONGEST_INTRO * o.fps && await tab.run<boolean>('__ws.busy()')
+        seen ||= busy
+        if (busy) calm = frames
+      }
+      if (frames - calm >= o.fps * (seen ? o.hold : Math.max(o.hold, NO_INTRO))) break
+    }
+    await enc.finish()
+    await tab.run('__ws.sweepNow(); __ws.scroller = null; __ws.findScroller(); __ws.scrollTo(0)')
+    return { frames, seen, over: calm / o.fps }
+  } catch (e) {
+    await enc.kill()
+    throw e
+  }
+}
+
 /** Draw the frame; if that made the page fetch something, wait for it and draw again. */
 async function settledFrame(tab: Tab, dt: number): Promise<Buffer | null> {
   const shot = { format: 'jpeg' as const, quality: 95 }
@@ -219,6 +262,8 @@ export interface RenderOptions {
   file: string
   /** Frames where the video can be cut without encoding it again. */
   cuts?: number[]
+  /** Also record how the page opens, into a file of its own, and let it rest for `hold` seconds after that. */
+  intro?: { file: string; hold: number }
   /** Frames to save as pictures. */
   pictures?: { at: Map<number, string>; format: 'png' | 'jpg' }
   onProgress: (phase: 'opening' | 'recording' | 'finishing', done: number, total: number) => void
@@ -227,16 +272,20 @@ export interface RenderOptions {
   signal?: AbortSignal
 }
 
-export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[]; frames: number }> {
+export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[]; frames: number; introFrames: number }> {
   const f = typeof o.format === 'string' ? { ...FORMATS[o.format], view: FORMATS[o.format].aspect } : o.format
   const v = view(f.view)
   const plan = planFrames(o.timeline, o.fps)
   const dt = 1000 / o.fps
   o.onProgress('opening', 0, plan.length)
   const tab = await openStepped(o.url, v, f.width / v.width, o.signal)
-  const enc = new Encoder({ file: o.file, fps: o.fps, width: f.width, height: f.height, cuts: o.cuts })
+  const size = { fps: o.fps, width: f.width, height: f.height }
   const scroll: number[] = []
+  let introFrames = 0
+  let enc: Encoder | undefined
   try {
+    if (o.intro) introFrames = (await recordIntro(tab, o.url, { ...size, ...o.intro, signal: o.signal, onFrame: o.onFrame })).frames
+    enc = new Encoder({ file: o.file, ...size, cuts: o.cuts })
     // Each stop belongs to the section it shows. If that section moves, so does the stop.
     const anchorFor = (y: number) => {
       if (y <= 0) return -1
@@ -274,9 +323,9 @@ export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[];
     }
     o.onProgress('finishing', plan.length, plan.length)
     await enc.finish()
-    return { scroll, frames: plan.length }
+    return { scroll, frames: plan.length, introFrames }
   } catch (e) {
-    await enc.kill()
+    await enc?.kill()
     o.signal?.throwIfAborted()
     throw e
   } finally {

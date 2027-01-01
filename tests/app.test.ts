@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { app, cleanSettings, cleanUrl } from '../server/app'
+import { app, cleanUrl } from '../server/app'
 import { closeAll } from '../server/sessions'
+import { cleanSettings } from '../shared/settings'
 import { DEFAULTS, LIMITS } from '../shared/timeline'
 
 afterAll(closeAll)

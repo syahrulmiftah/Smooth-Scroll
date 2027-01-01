@@ -5,7 +5,7 @@ import type { JobState } from '../shared/api'
 import type { QueueItem, QueueState } from '../shared/queue'
 import { MAX_OWN_STOPS, shapeOf, shotsOf, timelineFor, type Section, type Settings } from '../shared/timeline'
 import { LostFrame, PageError } from './chrome'
-import { cut } from './encode'
+import { cut, join } from './encode'
 import { renderVideo, scout } from './record'
 import { saveFolder, tryFolder } from './folder'
 import { batchName, keep, pageName, shotName } from './save'
@@ -201,10 +201,11 @@ export class Queue {
     if (clips.length) mkdirSync(path.join(extras, 'clips'), { recursive: true })
     if (photos.size) mkdirSync(path.join(extras, 'pictures'), { recursive: true })
 
-    const file = path.join(this.dir, 'video.mp4')
+    let file = path.join(this.dir, 'video.mp4')
+    const intro = s.preloader ? { file: path.join(this.dir, 'intro.mp4'), hold: s.preloaderHold } : undefined
     let started = 0
-    await renderVideo({
-      url: item.url, format: shape, fps: s.fps, timeline, sections: page.sections, file, signal, onFrame: show,
+    const { introFrames } = await renderVideo({
+      url: item.url, format: shape, fps: s.fps, timeline, sections: page.sections, file, intro, signal, onFrame: (jpeg) => { show(jpeg); if (item.state.status === 'opening') this.set(item, { status: 'opening', progress: 0, live: pictures }) },
       cuts: [...new Set(clips.flatMap((x) => [x.from, x.to]))].sort((a, b) => a - b),
       pictures: s.pictures === 'none' ? undefined : { at: photos, format: s.pictures },
       onProgress: (status, done, total) => {
@@ -214,6 +215,12 @@ export class Queue {
       },
     })
     for (const x of clips) await cut(file, s.fps, x.from, x.to, path.join(extras, 'clips', `${x.name}.mp4`), signal)
+    if (intro) {
+      const whole = path.join(this.dir, 'whole.mp4')
+      await join([intro.file, file], whole, signal)
+      file = whole
+      item.duration += introFrames / s.fps
+    }
     signal.throwIfAborted()
     const { size: bytes } = statSync(file)
     item.batch ??= this.batch
@@ -221,7 +228,7 @@ export class Queue {
     const several = this.items.some((i) => i !== item && (i.folder ?? path.join(this.root, i.batch ?? this.batch)) === folder && wantsExtras(i.settings) && pageName(i.url) === pageName(item.url))
     Object.assign(item, { folder, ...keep(file, wantsExtras(s) ? extras : null, folder, item.url, s, several) })
     item.shots = paused && shots.length ? shots.length : undefined
-    this.set(item, { status: 'done', progress: 1, bytes, frames: item.state.frames })
+    this.set(item, { status: 'done', progress: 1, bytes, frames: (item.state.frames ?? 0) + introFrames })
   }
 
   /** Resolves when nothing is being made any more, or after `ms`. `tell` hears about every change. */

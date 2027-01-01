@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preloader</title>
+<style>
+  body { margin: 0; font: 40px sans-serif }
+  section { height: 900px; padding: 100px; background: #00a000 }
+  #load { position: fixed; inset: 0; z-index: 99; background: #000 }
+  #load i { position: absolute; left: 0; height: 200px; width: 0; background: #fff }
+  #js { top: 100px }
+  #css { top: 500px; animation: grow 2s linear both }
+  @keyframes grow { to { width: 100% } }
+</style>
+<section><h1>Ready</h1></section><section><h2>More</h2></section><section><h2>End</h2></section>
+<script>
+  // Only on the first visit, like many real ones.
+  if (!sessionStorage.seen) {
+    sessionStorage.seen = 1
+    const e = document.createElement('div')
+    e.id = 'load'
+    e.innerHTML = '<i id="js"></i><i id="css"></i>'
+    document.body.append(e)
+    const from = performance.now()
+    const draw = (t) => {
+      const p = Math.min(1, (t - from) / 2000)
+      document.getElementById('js').style.width = p * 100 + '%'
+      if (p < 1) requestAnimationFrame(draw)
+      else setTimeout(() => e.remove(), 200)
+    }
+    requestAnimationFrame(draw)
+  }
+</script>

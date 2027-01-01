@@ -25,6 +25,16 @@ const fits = async (screen: string) => {
   expect(wrong).toEqual([])
 }
 
+/** A window on top of the rest has to fit, too. */
+const insideWindow = async () => {
+  for (const [width, height] of SIZES) {
+    await ui.page.setViewport({ width, height })
+    const box = await ui.page.$eval('[role=dialog]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1 })
+    expect(box, `${width}×${height}`).toBe(true)
+  }
+  await ui.page.setViewport({ width: 1366, height: 680 })
+}
+
 describe('everything fits without scrolling', () => {
   it('before a page is loaded, and with an error', async () => {
     await fits('empty')
@@ -59,6 +69,28 @@ describe('everything fits without scrolling', () => {
     await ui.until('Will be made as')
     await fits('format')
   }, 60000)
+
+  it('with the motions that have more to set, and the curve window', async () => {
+    await ui.tab('Start')
+    await ui.click('Record the preloader')
+    await ui.click('Spring')
+    await fits('spring, preloader')
+    await ui.click('Same time per move')
+    await fits('same time')
+    await ui.click('Custom')
+    await ui.press('Edit the curve')
+    for (let i = 1; i <= 10; i++) {
+      await ui.page.locator('input[aria-label="Name for this curve"]').fill(`A curve with a long name ${i}`)
+      await ui.page.keyboard.press('Enter')
+    }
+    await ui.page.locator('input[aria-label="Curve as text"]').fill('not a curve')
+    await ui.until('needs four numbers')
+    await insideWindow()
+    await ui.page.keyboard.press('Escape')
+    await ui.click('Smooth')
+    await ui.click('Record the preloader')
+    await ui.click('Same time per move')
+  }, 90000)
 
   it('with a list of links', async () => {
     await ui.tab('Many websites')
@@ -109,11 +141,7 @@ describe('everything fits without scrolling', () => {
     await fits('empty queue')
     await ui.press('Use with an AI')
     await ui.page.waitForSelector('pre')
-    for (const [width, height] of SIZES) {
-      await ui.page.setViewport({ width, height })
-      const box = await ui.page.$eval('[role=dialog]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })
-      expect(box, `${width}×${height}`).toBe(true)
-    }
+    await insideWindow()
     expect(ui.problems.filter((p) => !/400|404|favicon/.test(p))).toEqual([])
   }, 90000)
 })

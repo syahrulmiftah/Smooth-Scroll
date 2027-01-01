@@ -1,70 +1,19 @@
 # Feature backlog
 
-Features to build later, together in one go. Nothing here has been built yet.
+Features to build later, together in one go.
 **Agreed** means it was asked for. **Suggested** waits for a yes or no.
 
+## Built
+
+1. Record the preloader
+2. Custom curve (bezier)
+3. Spring curve
+4. Live curve preview
+5. Ready-made curves and "My curves"
+6. Same time for every move
+7. More range for the scroll speed
+
 ## Agreed
-
-### 1. Record the preloader
-
-A switch, **Record the preloader** (off by default), with a **Delay** in seconds.
-
-1. The site opens fresh, as a first-time visitor sees it.
-2. The preloader and the opening animation are recorded until they finish.
-3. The page holds still for the delay.
-4. The regular scrolling video starts.
-
-- Works for one website, many websites, the queue and AI apps.
-- The page's clock has to be controlled from the very first moment. Test this on real
-  Framer templates first. If it isn't smooth, stop and report before building the rest.
-- If the end can't be detected, scrolling starts after about 12 seconds.
-- Preloaders that follow real download progress can vary in length between recordings.
-- First version: the preview in the app still shows only the scrolling part.
-
-### 2. Custom curve (bezier)
-
-A fifth motion, **Custom**, next to Smooth, Gentle, Glide in and Steady.
-
-- A graph with two handles to drag, and four number boxes for exact values.
-- Values can be pasted from Framer, Figma or CSS, such as `0.44, 0, 0.56, 1` or
-  `cubic-bezier(0.44, 0, 0.56, 1)`, and copied out again.
-- Opens with a curve close to the motion that was selected before.
-- Curve strength is off for this motion, because the handles replace it.
-
-### 3. Spring curve
-
-A sixth motion, **Spring**: the page arrives at a section, goes slightly past it and settles.
-
-- Two sliders: **Bounce** (0% is no overshoot) and **Settle time**.
-- A low bounce by default. Scrolling moves the whole screen, so a strong one looks shaky.
-- No overshoot at the very top or bottom, where there is no page left to show.
-- Each move still ends exactly on its section, and the pause starts once it has settled.
-
-### 4. Live curve preview (small)
-
-A dot that moves with the curve, next to a graph of the speed, so a curve can be judged
-without playing the whole video.
-
-### 5. Ready-made curves and "My curves" (small)
-
-Presets such as Soft, Snappy, Cinematic and Slow finish. Own curves can be saved with a
-name and used again, also for many websites.
-
-### 6. Same time for every move (small)
-
-Every move between sections takes, for example, 1.2 seconds, whatever the distance. Now a
-long section takes longer, because the speed is fixed. Gives an even rhythm.
-
-### 7. More range for the scroll speed (small)
-
-Now 250 to 2,000 px/s. New range: 50 to 6,000 px/s.
-
-- The slider has to stay precise at low speeds, so its steps grow with the speed. An exact
-  number can be typed as well.
-- Every move takes at least 0.6 seconds now, which would cancel out most of the high speeds.
-  Lower that limit too, and check that fast moves still look smooth.
-- Very slow speeds make long videos. Show the new length right away, as now.
-- AI apps get the same range.
 
 ### 8. Export to GIF (small to medium)
 
@@ -173,7 +122,6 @@ complicated, and can't be used for a list of links.
 ## For everything above
 
 - English and Indonesian.
-- Nothing scrolls on a laptop screen. The Motion panel is nearly full, so the curve graph
-  may need a window of its own.
+- Nothing scrolls on a laptop screen.
 - The preview and the finished video use the same curve.
 - Settings are kept with each video in the queue, and AI apps can use them too.

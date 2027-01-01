@@ -37,15 +37,30 @@ third.
    off **Show every section** to cut them. Other choices are under **Pauses**.
    Drag a marker on the page map to move a stop. That turns the suggestions into
    your own stops, which you can add, remove and fine-tune.
-4. Under **Format**, choose whether the site is laid out for a phone, a tablet, a
+4. Under **Start & end**, choose how long the page stands still at the top and the
+   bottom, and whether to **record the preloader** first: a fresh visit with the loading
+   animation and the way the page opens, then a short delay, then the scrolling.
+5. Under **Format**, choose whether the site is laid out for a phone, a tablet, a
    computer, or a width of your own, and the size of the video.
-5. Under **Extras**, choose whether each section is also saved as a short clip, and
+6. Under **Extras**, choose whether each section is also saved as a short clip, and
    as a PNG or JPG picture.
-6. Press **Add to the queue**. The video keeps these settings, so you can go on to
+7. Press **Add to the queue**. The video keeps these settings, so you can go on to
    the next format or website right away.
 
-**Curve strength** bends the motion curve: 0% is a constant speed, 100% is the
-standard curve, 200% starts and stops much softer with a faster middle.
+#### Motion
+
+A small graph shows how the page will move, with a dot that moves the same way.
+
+- **Smooth**, **Gentle** and **Glide in** have a **Curve strength**: 0% is a constant
+  speed, 100% is the standard curve, 200% starts and stops much softer with a faster
+  middle. **Steady** is always a constant speed.
+- **Custom** is a curve you draw yourself. Press **Edit the curve** to drag its two
+  handles, type the four numbers, or paste a curve from Framer, Figma or CSS, such as
+  `0.44, 0, 0.56, 1`. There are ready-made curves, and you can save your own by name.
+- **Spring** goes slightly past each section and settles. Set its **Bounce** and
+  **Settle time**.
+- The speed goes from 50 to 6,000 pixels per second: use the slider or type a number.
+  **Same time per move** gives every move the same length instead, however far it is.
 
 ### Many websites
 
@@ -107,7 +122,7 @@ recording happens on your computer, and the app’s window doesn’t have to be 
 
 | Folder | What it does |
 | --- | --- |
-| `shared/timeline.ts` | All timing: curves, pauses, clip length. Used by both the preview and the recorder, so they always agree. |
+| `shared/timeline.ts`, `shared/easing.ts` | All timing: curves, pauses, clip length. Used by both the preview and the recorder, so they always agree. |
 | `server/inpage/page.js` | Runs inside the page: finds the sections and where to stop for each. |
 | `server/inpage/clock.js` | Runs inside the page: replaces its clock, so time moves one frame at a time. |
 | `server/chrome.ts` | Opens pages and draws single frames. |
@@ -159,6 +174,8 @@ dengan tombol **EN / ID** di kanan atas.
 1. Unduh dan buka [file instalasinya](https://github.com/syahrulmiftah/Smooth-Scroll/releases/latest/download/Website-Scroll-Video-Setup.exe).
    Kalau Windows memberi peringatan, pilih **Info selengkapnya**, lalu **Tetap jalankan**.
 2. Di **Satu website**, tempel link lalu tekan **Buka**. Atur gerakan, jeda, dan format.
+   Gerakan **Kustom** memakai kurva buatan sendiri, dan **Pegas** sedikit memantul.
+   Di **Awal & akhir**, animasi loading halaman bisa ikut direkam.
 3. Di **Ekstra**, tiap bagian halaman bisa disimpan juga sebagai klip pendek dan
    gambar PNG atau JPG.
 4. Tekan **Tambah ke antrean**, lalu lanjut ke website berikutnya. Untuk banyak link

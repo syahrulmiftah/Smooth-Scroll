@@ -49,7 +49,7 @@ export function LinksScreen({ settings, setSettings, set, onQueued }: {
   }
 
   return (
-    <main className="grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)_17.5rem] gap-3">
+    <main className="grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)_19rem] gap-3">
       <section aria-label={t('Motion')} className="panel rounded-xl border bg-card p-3"><MotionPanel s={settings} set={set} /></section>
       <section aria-label={t('Website links')} className="flex min-h-0 min-w-0 flex-col gap-2 rounded-xl border bg-card p-3">
         <Heading value={links.length ? t(links.length === 1 ? '{n} link' : '{n} links', { n: links.length }) : undefined}>{t('Website links')}</Heading>
