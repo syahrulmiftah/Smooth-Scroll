@@ -57,7 +57,16 @@ describe('everything fits without scrolling', () => {
     await fits('12 stops')
     await ui.tab('Extras')
     await ui.click('A short clip of each section')
+    await ui.click('Both')
     await fits('extras')
+    await ui.tab('Frame')
+    await ui.click('Browser')
+    await fits('frame')
+    await ui.click('Colour')
+    await fits('frame, one colour')
+    await ui.click('Phone')
+    await fits('phone')
+    await ui.click('No frame')
   }, 90000)
 
   it('with every field of the format open', async () => {
@@ -70,9 +79,35 @@ describe('everything fits without scrolling', () => {
     await fits('format')
   }, 60000)
 
+  it('with screenshots and as many own sizes as there can be', async () => {
+    await ui.tab('Screenshots')
+    await fits('hero')
+    await ui.click('Every section')
+    for (const [i, w] of [1601, 2400, 3333, 800, 1501, 4000].entries()) {
+      for (const [label, value] of [['Width', w], ['Height', 1000 + i], ['Name for this size', `A name that is long ${i}`]]) {
+        await ui.page.locator(`section[aria-label=Screenshots] input[aria-label="${label}"]`).fill(String(value))
+        await ui.page.keyboard.press('Tab')
+      }
+      await ui.press('Add size')
+    }
+    await ui.click('Double sharpness')
+    for (const size of ['4:3', '1:1', '4:5', '9:16', '1200×630']) await ui.click(size)
+    await ui.until('12 chosen')
+    await fits('sections, 12 sizes')
+    await ui.tab('Screen')
+    await fits('screen')
+    await ui.tab('Extras')
+    await fits('extras of pictures')
+    await ui.tab('Many websites')
+    await fits('pictures of many websites')
+    await ui.tab('One website')
+    await ui.press('Video')
+  }, 90000)
+
   it('with the motions that have more to set, and the curve window', async () => {
     await ui.tab('Start')
     await ui.click('Record the preloader')
+    await ui.click('Perfect loop')
     await ui.click('Spring')
     await fits('spring, preloader')
     await ui.click('Same time per move')

@@ -4,20 +4,20 @@ import { toast } from 'sonner'
 import type { PageState } from '../../shared/api'
 import type { QueueItem, QueueState } from '../../shared/queue'
 import {
-  DEFAULTS, MAX_OWN_STOPS, PAGE_WIDTH, pageEndFor, positionAt, sectionStops, shapeOf, timelineFor, viewOf,
+  buildTimeline, DEFAULTS, MAX_OWN_STOPS, PAGE_WIDTH, pageEndFor, placesOf, positionAt, sectionStops, shapeFor, shapeOf, timelineFor, viewOf,
   type Settings, type Timeline,
 } from '../../shared/timeline'
-import { MotionPanel } from './motion-panel'
 import { PageMap, type Marker } from './page-map'
 import { Preview } from './preview'
 import { SettingsPanel } from './settings-panel'
+import { MakePanel, ShotsBar } from './shots-panel'
 import { TimelineChart } from './timeline-chart'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, save } from '@/lib/client'
 import { t, translate } from '@/lib/i18n'
 import { player, usePlaying, useTime } from '@/lib/player'
-import { lastUrl, loadTime, speed } from '@/lib/storage'
+import { lastUrl, loadTime, shotSpeed, speed } from '@/lib/storage'
 import { about, count, secs, size } from '@/lib/utils-format'
 import { cn } from '@/lib/utils'
 
@@ -32,7 +32,9 @@ const BYTES: Record<string, number> = { '1080p': 1_200_000, '4k': 1_600_000, '9x
 function timeAt(tl: Timeline, y: number) {
   let best = 0
   let gap = Infinity
-  for (let at = 0; at <= tl.duration; at += 1 / 60) {
+  // Not on the way back to the top.
+  const end = tl.segments.find((s) => s.back)?.start ?? tl.duration
+  for (let at = 0; at <= end; at += 1 / 60) {
     const d = Math.abs(positionAt(tl, at) - y)
     if (d < gap - 0.01) { gap = d; best = at }
   }
@@ -62,7 +64,12 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
   const [adding, setAdding] = useState(false)
   const [shotBusy, setShotBusy] = useState(false)
 
-  const format = shapeOf(settings)
+  const video = settings.output === 'video'
+  /** Of the pictures: the size, and the place on the page to look at. */
+  const [sizeAt, setSizeAt] = useState(0)
+  const [placeAt, setPlaceAt] = useState(0)
+  const shot = video ? undefined : settings.shotSizes[sizeAt] ?? settings.shotSizes[0]
+  const format = shot ? shapeFor(settings, shot.width, shot.height) : shapeOf(settings)
   const look = format.view
   const frame_ = viewOf(look)!
   const view = page?.views[look]
@@ -80,6 +87,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
       setPage(p)
       setStops(own)
       setSelected(null)
+      setPlaceAt(0)
       return true
     } catch (err) {
       setPage(null)
@@ -98,6 +106,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
     edit: (item) => {
       setUrl(item.url)
       setSettings(item.settings)
+      setSizeAt(0)
       setChanging(item.state.status === 'waiting' || item.state.status === 'error' ? item.id : null)
       void open(item.url, shapeOf(item.settings).view, item.own.map(own))
     },
@@ -132,10 +141,21 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
   /* --------------------------------------------------------------- timeline */
 
   const timeline = useMemo(
-    () => (view?.height && view.sections ? timelineFor(settings, { height: view.height, sections: view.sections }, stops.map((s) => s.y)) : null),
-    [settings, view?.height, view?.sections, stops],
+    () => {
+      if (!view?.height || !view.sections) return null
+      // Pictures have no time. The whole page can be looked at.
+      if (!video) return { ...buildTimeline({ ...DEFAULTS, maxClip: Infinity }, pageEndFor(view.height, frame_.height), []), segments: [], duration: 0 }
+      return timelineFor(settings, { height: view.height, sections: view.sections }, stops.map((s) => s.y))
+    },
+    [settings, video, view?.height, view?.sections, frame_.height, stops],
   )
   useEffect(() => { player.setDuration(timeline?.duration ?? 0) }, [timeline])
+  const places = useMemo(
+    () => (video || !view?.height || !view.sections ? null
+      : settings.output === 'hero' ? [{ label: t('The top of the page'), y: 0 }] : placesOf(settings, { height: view.height, sections: view.sections }, look)),
+    [settings, video, view?.height, view?.sections, look],
+  )
+  const place = Math.min(placeAt, (places?.length ?? 1) - 1)
 
   // Start moving as soon as there is something to see.
   const ready = view?.status === 'ready'
@@ -147,7 +167,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
     const took = (performance.now() - loadBegan.current) / 1000
     if (took > 3) loadTime.learn(took)
   }, [ready, pageId, look])
-  useEffect(() => { if (!active) player.pause() }, [active])
+  useEffect(() => { if (!active || !video) player.pause() }, [active, video])
 
   /* ------------------------------------------------------------------ stops */
 
@@ -155,11 +175,12 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
   const clamp = (y: number) => Math.round(Math.min(pageEnd, Math.max(0, y)))
   const sorted = useMemo(() => [...stops].sort((a, b) => a.y - b.y), [stops])
   const isOwn = settings.pauseMode === 'own'
-  const markers: Marker[] = isOwn
+  const markers: Marker[] = places ? places.map(({ y }, i) => ({ key: i, y, inVideo: true })) : isOwn
     ? sorted.map((s) => ({ key: s.id, y: s.y, inVideo: !!timeline?.stops.includes(s.y) }))
     : (timeline?.stops ?? []).map((y, i) => ({ key: -1 - i, y, inVideo: true }))
 
   const lookAt = (y: number) => {
+    if (places) return setPlaceAt(places.reduce((best, x, i) => (Math.abs(x.y - y) < Math.abs(places[best].y - y) ? i : best), 0))
     setSelected(null)
     if (timeline) player.seek(timeAt(timeline, clamp(y)))
   }
@@ -175,9 +196,10 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
     set({ pauseMode: 'own' })
     selectStop(next.id, all)
   }
-  const moveStop = (id: number, y: number) => setStops((l) => l.map((s) => (s.id === id ? { ...s, y: clamp(y) } : s)))
+  const moveStop = (id: number, y: number) => places ? undefined : setStops((l) => l.map((s) => (s.id === id ? { ...s, y: clamp(y) } : s)))
   /** Taking hold of a suggested stop turns all of them into your own. */
   const grab = (key: number) => {
+    if (places) { setPlaceAt(key); return key }
     if (key > 0) { selectStop(key); return key }
     const mine = (timeline?.stops ?? []).slice(0, MAX_OWN_STOPS).map(own)
     const id = mine[Math.min(mine.length - 1, -1 - key)].id
@@ -209,7 +231,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
   const clearSelection = useCallback(() => setSelected(null), [])
   const playing = usePlaying()
   useEffect(() => { if (playing) setSelected(null) }, [playing])
-  const selIndex = isOwn ? sorted.findIndex((s) => s.id === selected) : -1
+  const selIndex = isOwn && video ? sorted.findIndex((s) => s.id === selected) : -1
   const selectedStop = selIndex >= 0 ? { n: selIndex + 1, y: sorted[selIndex].y } : null
 
   // The playhead goes along when a stop is moved.
@@ -254,7 +276,7 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
 
   return (
     <main className={cn('grid min-h-0 flex-1 grid-cols-[14.5rem_minmax(0,1fr)_19rem] gap-3', !active && 'hidden')}>
-      <section aria-label={t('Motion')} className="panel rounded-xl border bg-card p-3"><MotionPanel s={settings} set={set} /></section>
+      <MakePanel s={settings} set={set} />
 
       <section aria-label={t('Preview')} className="flex min-h-0 min-w-0 flex-col gap-3 rounded-xl border bg-card p-3">
         <form onSubmit={load} className="flex gap-2">
@@ -269,24 +291,30 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
         </form>
 
         <Preview
-          pageId={pageId ?? null} host={host} look={look} view={view} timeline={timeline} selectedStop={selectedStop}
+          pageId={pageId ?? null} host={host} shape={format} frame={settings} view={view} timeline={timeline} selectedStop={selectedStop}
+          showing={places ? places[place].y : selectedStop?.y ?? null}
           problem={problem ?? (view?.status === 'error' ? translate(view.error ?? '') || t('This page couldn’t be loaded.') : null)}
           onDragStop={(y) => selected !== null && moveStop(selected, y)}
         >
           {pageId && view?.height && timeline && (
             <PageMap
-              pageId={pageId} look={look} view={view} timeline={timeline} markers={markers} selected={selected} showing={selectedStop?.y ?? null}
+              pageId={pageId} look={look} view={view} timeline={timeline} markers={markers} fixed={!!places}
+              selected={places ? place : selected} showing={places ? places[place].y : selectedStop?.y ?? null}
               onLook={lookAt} onGrab={grab} onMove={moveStop}
             />
           )}
         </Preview>
 
-        <div className="flex items-center gap-3">
-          <PlayButton disabled={!timeline} />
-          <Clock total={timeline?.duration ?? 0} />
-          <Button variant="outline" size="sm" className="ml-auto" onClick={stopHere} disabled={!timeline}><MapPinPlus /> {t('Stop on this frame')}</Button>
-        </div>
-        <TimelineChart timeline={timeline} onScrub={clearSelection} />
+        {video ? (
+          <>
+            <div className="flex items-center gap-3">
+              <PlayButton disabled={!timeline} />
+              <Clock total={timeline?.duration ?? 0} />
+              <Button variant="outline" size="sm" className="ml-auto" onClick={stopHere} disabled={!timeline}><MapPinPlus /> {t('Stop on this frame')}</Button>
+            </div>
+            <TimelineChart timeline={timeline} onScrub={clearSelection} />
+          </>
+        ) : <ShotsBar sizes={settings.shotSizes} size={shot ? settings.shotSizes.indexOf(shot) : 0} onSize={setSizeAt} places={places} place={place} onPlace={setPlaceAt} />}
       </section>
 
       <SettingsPanel
@@ -300,13 +328,23 @@ export function Editor({ ref, active, settings, setSettings, set, onQueued }: {
         }}
       >
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-xs leading-4.5 [&_dd]:text-right [&_dd]:font-medium [&_dd]:tabular-nums [&_dt]:text-muted-foreground">
-          <dt>{t('Video')}</dt><dd>{format.width}×{format.height}, {settings.fps} fps</dd>
-          <dt>{t('Length')}</dt>
-          <dd>{timeline ? [secs(timeline.duration), timeline.stops.length && t(timeline.stops.length === 1 ? '{n} pause' : '{n} pauses', { n: timeline.stops.length })].filter(Boolean).join(', ') + (settings.preloader ? ` + ${t('preloader')}` : '') : '–'}</dd>
-          <dt>{t('To make')}</dt>
-          <dd>{timeline ? `${about(speed.estimate(settings, timeline.duration))}, ≈ ${size((BYTES[settings.format] ?? 250_000 + format.width * format.height * 0.35) * timeline.duration * (settings.fps === 60 ? 1 : 0.7))}` : '–'}</dd>
+          {video ? (
+            <>
+              <dt>{t('Video')}</dt><dd>{format.width}×{format.height}, {settings.fps} fps</dd>
+              <dt>{t('Length')}</dt>
+              <dd>{timeline ? [secs(timeline.duration), timeline.stops.length && t(timeline.stops.length === 1 ? '{n} pause' : '{n} pauses', { n: timeline.stops.length })].filter(Boolean).join(', ') + (settings.preloader ? ` + ${t('preloader')}` : '') : '–'}</dd>
+              <dt>{t('To make')}</dt>
+              <dd>{timeline ? `${about(speed.estimate(settings, timeline.duration))}, ≈ ${size((BYTES[settings.format] ?? 250_000 + format.width * format.height * 0.35) * timeline.duration * (settings.fps === 60 ? 1 : 0.7))}` : '–'}</dd>
+            </>
+          ) : (
+            <>
+              <dt>{t('Pictures')}</dt><dd>{places ? places.length * settings.shotSizes.length : '–'}</dd>
+              <dt>{t('File type')}</dt><dd>{settings.shotFormat.toUpperCase()}{settings.shotSharp && ', 2×'}</dd>
+              <dt>{t('To make')}</dt><dd>{settings.shotSizes.length ? about(shotSpeed.estimate(settings)) : '–'}</dd>
+            </>
+          )}
         </dl>
-        <Button size="lg" className="w-full" onClick={addToQueue} disabled={!timeline || adding}>
+        <Button size="lg" className="w-full" onClick={addToQueue} disabled={!timeline || adding || (!video && !shot)}>
           {changing ? <><Save /> {t('Save in the queue')}</> : <><ListPlus /> {t('Add to the queue')}</>}
         </Button>
       </SettingsPanel>

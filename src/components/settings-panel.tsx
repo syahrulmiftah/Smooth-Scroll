@@ -5,6 +5,7 @@ import {
 } from '../../shared/timeline'
 import type { OwnStop } from './editor'
 import { Choice, Heading, Help, NumberField, picked, SliderField, SwitchField } from './field'
+import { FrameTab } from './frame-tab'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -50,29 +51,35 @@ export function SettingsPanel({ s, set, stops, many, picture, onReset, children 
   const [tab, setTab] = useState('pauses')
   // A list of links has no stops of its own.
   const mode = many && s.pauseMode === 'own' ? 'sections' : s.pauseMode
+  const video = s.output === 'video'
+  // Pictures have no pauses, and no beginning or end.
+  const open = video || !['pauses', 'ends'].includes(tab) ? tab : 'format'
   return (
     <section aria-label={t('Pauses, format and extras')} className="flex min-h-0 flex-col rounded-xl border bg-card p-3">
-      <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 gap-3">
+      <Tabs value={open} onValueChange={setTab} className="min-h-0 flex-1 gap-3">
         <TabsList className="w-full [&>button]:gap-1 [&>button]:px-1 [&>button]:text-xs">
-          <TabsTrigger value="pauses">{t('Pauses')}</TabsTrigger>
-          <TabsTrigger value="ends">{t('Start & end')}{s.preloader && <On />}</TabsTrigger>
-          <TabsTrigger value="format">{t('Format')}</TabsTrigger>
-          <TabsTrigger value="extras">{t('Extras')}{(s.clips || s.pictures !== 'none') && mode !== 'none' && <On />}</TabsTrigger>
+          {video && <TabsTrigger value="pauses">{t('Pauses')}</TabsTrigger>}
+          {video && <TabsTrigger value="ends">{t('Start & end')}{(s.preloader || s.loop) && <On />}</TabsTrigger>}
+          <TabsTrigger value="format">{video ? t('Format') : many ? t('Screens') : t('Screen')}</TabsTrigger>
+          <TabsTrigger value="frame">{t('Frame')}{s.frame !== 'none' && <On />}</TabsTrigger>
+          <TabsTrigger value="extras">{t('Extras')}{video && (((s.clips || s.pictures !== 'none') && mode !== 'none') || s.gif !== 'none') && <On />}</TabsTrigger>
         </TabsList>
         <TabsContent value="pauses" className="panel -mx-1 space-y-4 px-1"><PausesTab s={s} set={set} mode={mode} stops={stops} /></TabsContent>
         <TabsContent value="ends" className="panel -mx-1 space-y-4 px-1"><EndsTab s={s} set={set} /></TabsContent>
         <TabsContent value="format" className="panel -mx-1 space-y-4 px-1"><FormatTab s={s} set={set} many={many} /></TabsContent>
+        <TabsContent value="frame" className="panel -mx-1 space-y-4 px-1"><FrameTab s={s} set={set} wide={many ? many.prefs.screens.some((w) => w > 500) : s.screen > 500} /></TabsContent>
         <TabsContent value="extras" className="panel -mx-1 space-y-4 px-1">
-          <ExtrasTab s={s} set={set} off={mode === 'none'} />
+          {video && <ExtrasTab s={s} set={set} off={mode === 'none'} />}
           {picture && (
-            <div className="space-y-1.5 border-t pt-4">
-              <Heading value={picture.size}>{t('Whole page')}</Heading>
-              <Button variant="outline" size="sm" className="w-full" onClick={picture.save} disabled={!picture.ready || picture.busy}>
-                {picture.busy ? <Loader2 className="animate-spin" /> : <ImageDown />} {t('Save one long picture now')}
+            <div className={cn('flex items-center justify-between gap-2', video && 'border-t pt-4')}>
+              <Heading>{t('Whole page')}</Heading>
+              <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">{picture.size}</span>
+              <Button variant="outline" size="sm" aria-label={t('Save one long picture now')} title={t('Save one long picture now')} onClick={picture.save} disabled={!picture.ready || picture.busy}>
+                {picture.busy ? <Loader2 className="animate-spin" /> : <ImageDown />} {t('Save')}
               </Button>
             </div>
           )}
-          <div className="border-t pt-4"><SwitchField label={t('Hide cookie banners and chat')} on={s.clean} onChange={(clean) => set({ clean })} /></div>
+          <div className={cn((video || picture) && 'border-t pt-4')}><SwitchField label={t('Hide cookie banners and chat')} on={s.clean} onChange={(clean) => set({ clean })} /></div>
           <Button type="button" variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={onReset}><RotateCcw /> {t('Reset to defaults')}</Button>
         </TabsContent>
       </Tabs>
@@ -82,7 +89,7 @@ export function SettingsPanel({ s, set, stops, many, picture, onReset, children 
 }
 
 /** Something in this tab is switched on. */
-const On = () => <i className="size-1.5 rounded-full bg-stop" aria-hidden />
+const On = () => <i className="relative -ml-1 size-0 self-start" aria-hidden><i className="absolute top-0.5 left-0 size-1.5 rounded-full bg-stop" /></i>
 
 const EndsTab = ({ s, set }: Part) => (
   <>
@@ -100,6 +107,11 @@ const EndsTab = ({ s, set }: Part) => (
     </div>
     <div className="border-t pt-4">
       <SliderField label={t('Still at top and end')} value={s.still} shown={secs(s.still)} limits={LIMITS.still} onChange={(still) => set({ still })} />
+    </div>
+    <div className="space-y-3 border-t pt-4">
+      <SwitchField label={t('Perfect loop')} on={s.loop} onChange={(loop) => set({ loop })} help={t('Scrolls back to the top at the end, so the video repeats without a jump.')} />
+      {s.loop && <SliderField label={t('Time back to the top')} value={s.loopTime} shown={secs(s.loopTime)} limits={LIMITS.loopTime} onChange={(loopTime) => set({ loopTime })} />}
+      {s.loop && s.preloader && <Help>{t('With the preloader in it, you will see where the video starts again.')}</Help>}
     </div>
   </>
 )
@@ -183,6 +195,14 @@ function FormatTab({ s, set, many }: Part & { many?: Many }) {
   const changed = made.width !== s.videoWidth || made.height !== s.videoHeight
   const fit = many?.prefs.fit
   const value = fit ? 'fit' : s.format
+  if (s.output !== 'video') {
+    return (
+      <>
+        {many ? <ScreensField value={many.prefs.screens} onChange={(screens) => many.set({ screens })} /> : <ScreenField s={s} set={set} />}
+        <Help>{t('Decides which layout of the site you get. The sizes are on the left.')}</Help>
+      </>
+    )
+  }
   return (
     <>
       {many ? <ScreensField value={many.prefs.screens} onChange={(screens) => many.set({ screens })} /> : <ScreenField s={s} set={set} />}
@@ -217,6 +237,16 @@ function FormatTab({ s, set, many }: Part & { many?: Many }) {
   )
 }
 
+/** A short list of numbers, folded up. */
+const Pick = <T extends number>({ label, value, options, unit, onChange }: { label: string; value: T; options: T[]; unit: string; onChange: (v: T) => void }) => (
+  <select
+    aria-label={label} title={label} value={value} onChange={(e) => onChange(+e.target.value as T)}
+    className="h-6 rounded-md border bg-transparent px-0.5 text-xs tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+  >
+    {options.map((o) => <option key={o} value={o}>{o} {unit}</option>)}
+  </select>
+)
+
 const ExtrasTab = ({ s, set, off }: Part & { off: boolean }) => (
   <>
     <SwitchField label={t('A short clip of each section')} on={s.clips} onChange={(clips) => set({ clips })} disabled={off} />
@@ -224,9 +254,25 @@ const ExtrasTab = ({ s, set, off }: Part & { off: boolean }) => (
       label={t('A picture of each section')} value={s.pictures} onChange={(pictures) => set({ pictures })} columns={3} disabled={off}
       options={[{ value: 'none', label: t('Off') }, { value: 'png', label: 'PNG' }, { value: 'jpg', label: 'JPG' }]}
     />
+    <div className="space-y-1.5">
+      <div className="flex h-5 items-center justify-between gap-2">
+        <Heading>{t('Also save as GIF')}</Heading>
+        {s.gif !== 'none' && (
+          <span className="flex gap-1">
+            <Pick label={t('GIF width')} value={s.gifWidth} options={[480, 720, 1080]} unit="px" onChange={(gifWidth) => set({ gifWidth })} />
+            <Pick label={t('GIF frame rate')} value={s.gifFps} options={[10, 15, 25]} unit="fps" onChange={(gifFps) => set({ gifFps })} />
+          </span>
+        )}
+      </div>
+      <Choice
+        bare label={t('Also save as GIF')} value={s.gif} onChange={(gif) => set({ gif })} columns={4}
+        options={[{ value: 'none', label: t('Off') }, { value: 'clips', label: t('Sections') }, { value: 'whole', label: t('Whole') }, { value: 'both', label: t('Both') }]}
+      />
+    </div>
     <Help>
-      {off ? t('These need pauses. Turn them on under Pauses.')
-        : t('Saved in one folder with the video. They come out of the same recording, so they take hardly any extra time.')}
+      {s.gif === 'whole' || s.gif === 'both' ? t('A GIF of a whole page gets big, often 5 to 50 MB. Sections are smaller.')
+        : off ? t('These need pauses. Turn them on under Pauses.')
+          : t('Saved in one folder with the video. They come out of the same recording, so they take hardly any extra time.')}
     </Help>
   </>
 )
@@ -240,7 +286,7 @@ function ScreenField({ s, set }: Part) {
   const pick = (v: Known | 'custom') => {
     setOwn(v === 'custom')
     // A phone layout in a wide video would only show a sliver of the page.
-    if (v !== 'custom') set({ screen: SCREENS[v], ...(v === 'phone' && wide ? { format: '9x16' as const } : {}) })
+    if (v !== 'custom') set({ screen: SCREENS[v], ...(v === 'phone' && wide && s.frame !== 'phone' ? { format: '9x16' as const } : {}) })
   }
   return (
     <div className="space-y-2">

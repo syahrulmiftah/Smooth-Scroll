@@ -4,7 +4,8 @@
  *
  * Positions are CSS pixels on the page, laid out as wide as the chosen screen.
  */
-import { calmed, progressOf, reach, type Easing } from './easing'
+import { calmed, ease, progressOf, reach, type Easing } from './easing'
+import { aspectIn, FRAME_DEFAULTS, FRAME_LIMITS, pageIn, type FrameLook, type Rect } from './frame'
 
 export { ease, MOTIONS, type Bezier, type Easing, type Motion } from './easing'
 
@@ -48,7 +49,7 @@ export function viewOf(key: ViewKey): View | null {
   if (!m) return null
   const width = m[2] ? +m[2] : PAGE_WIDTH
   const height = m[3] ? +m[3] : VIEW_HEIGHT[m[1] as Aspect]
-  if (width < LIMITS.screen.min || width > LIMITS.screen.max || height < 120 || height > 4800) return null
+  if (width < LIMITS.screen.min || width > LIMITS.screen.max || height < VIEW_TALL.min || height > VIEW_TALL.max) return null
   return { width, height, clean: !!m[4] }
 }
 
@@ -57,6 +58,8 @@ export interface Shape {
   width: number
   height: number
   view: ViewKey
+  /** The part of the video that shows the page. All of it, unless there is a frame around it. */
+  page: Rect
 }
 
 const even = (n: number) => 2 * Math.round(n / 2)
@@ -70,16 +73,42 @@ export function videoSize(width: number, height: number) {
   return { width: w, height: 2 * Math.floor(Math.min(tall, Math.max(w * 0.4, LIMITS.videoHeight.min, even(height))) / 2) }
 }
 
-/** The video size and page view that belong to these settings. */
-export function shapeOf(s: Pick<Settings, 'format' | 'screen' | 'videoWidth' | 'videoHeight' | 'clean'>): Shape {
-  const f = s.format === 'custom' ? null : FORMATS[s.format]
-  const { width, height } = f ?? videoSize(s.videoWidth, s.videoHeight)
-  const tall = Math.round((s.screen * height) / width)
+/** A video or picture of this size, and the page view that belongs to it. */
+export function shapeFor(s: Pick<Settings, 'screen' | 'clean' | 'frame' | 'frameSpace'>, width: number, height: number): Shape {
+  const tall = Math.min(VIEW_TALL.max, Math.max(VIEW_TALL.min, Math.round(s.screen * aspectIn(s.frame, width, height))))
   const known = (Object.keys(VIEW_HEIGHT) as Aspect[]).find((a) => s.screen === PAGE_WIDTH && VIEW_HEIGHT[a] === tall)
-  return { width, height, view: (known ?? `${s.screen}x${tall}`) + (s.clean ? '-clean' : '') }
+  return { width, height, view: (known ?? `${s.screen}x${tall}`) + (s.clean ? '-clean' : ''), page: pageIn(s, width, height) }
+}
+/** The size and page view that belong to these settings. Of several pictures, it's the first one. */
+export function shapeOf(s: Pick<Settings, 'format' | 'videoWidth' | 'videoHeight' | 'output' | 'shotSizes'> & Parameters<typeof shapeFor>[0]): Shape {
+  const shot = s.output === 'video' ? null : s.shotSizes[0] ?? SHOT_SIZES[0]
+  const { width, height } = shot ?? (s.format === 'custom' ? videoSize(s.videoWidth, s.videoHeight) : FORMATS[s.format])
+  return shapeFor(s, width, height)
 }
 
-export interface Settings extends Easing {
+/** Pictures of a page, without a video. */
+export interface ShotSize { width: number; height: number; /** Of an own size. */ name?: string }
+/** The sizes everybody can choose from. The part before the dot is in the file names. */
+export const SHOT_SIZES: (ShotSize & { label: string })[] = [
+  { width: 1920, height: 1080, label: '16:9' }, { width: 1600, height: 1200, label: '4:3' }, { width: 1080, height: 1080, label: '1:1' },
+  { width: 1080, height: 1350, label: '4:5' }, { width: 1080, height: 1920, label: '9:16' }, { width: 1200, height: 630, label: '' },
+]
+export const sameSize = (a: ShotSize, b: ShotSize) => a.width === b.width && a.height === b.height
+export const MAX_SHOT_SIZES = 12
+/** A picture size that can really be made. */
+export function shotSize(width: number, height: number): ShotSize {
+  const { min, max } = LIMITS.shotSide
+  const w = Math.min(max, Math.max(min, Math.round(width)))
+  return { width: w, height: Math.round(Math.min(max, w * 2.5, Math.max(min, w * 0.2, height))) }
+}
+
+export interface Settings extends Easing, FrameLook {
+  /** A video, or only pictures: of the top of the page, or of every section. */
+  output: 'video' | 'hero' | 'sections'
+  shotSizes: ShotSize[]
+  shotFormat: 'png' | 'jpg'
+  /** Twice as many pixels both ways. */
+  shotSharp: boolean
   /** px per second */
   speed: number
   /** Every move between two stops takes `moveTime` seconds, whatever the distance. */
@@ -90,6 +119,9 @@ export interface Settings extends Easing {
   /** Start with a fresh visit: the loading animation and the page's opening, then this many seconds of rest. */
   preloader: boolean
   preloaderHold: number
+  /** Scroll back to the top at the end, in `loopTime` seconds, so that the video can repeat without a jump. */
+  loop: boolean
+  loopTime: number
   /** Longest clip in seconds, not counting the still moments. */
   maxClip: number
   /** With a pause on each section: long pages get a longer video, so that no section is left out. */
@@ -110,9 +142,17 @@ export interface Settings extends Easing {
   clips: boolean
   /** Also save each section as a picture. */
   pictures: 'none' | 'png' | 'jpg'
+  /** Also save GIFs: of each section, of the whole video, or both. */
+  gif: 'none' | 'clips' | 'whole' | 'both'
+  gifWidth: 480 | 720 | 1080
+  gifFps: 10 | 15 | 25
 }
 
 export const DEFAULTS: Settings = {
+  output: 'video',
+  shotSizes: [{ width: 1920, height: 1080 }],
+  shotFormat: 'png',
+  shotSharp: false,
   motion: 'smooth',
   strength: 100,
   curve: [0.44, 0, 0.56, 1],
@@ -124,6 +164,8 @@ export const DEFAULTS: Settings = {
   still: 1,
   preloader: false,
   preloaderHold: 1,
+  loop: false,
+  loopTime: 1.5,
   maxClip: 20,
   wholePage: true,
   pauseMode: 'sections',
@@ -137,6 +179,10 @@ export const DEFAULTS: Settings = {
   clean: true,
   clips: false,
   pictures: 'none',
+  gif: 'none',
+  gifWidth: 720,
+  gifFps: 15,
+  ...FRAME_DEFAULTS,
 }
 
 export const LIMITS = {
@@ -147,13 +193,18 @@ export const LIMITS = {
   moveTime: { min: 0.3, max: 5, step: 0.1 },
   preloaderHold: { min: 0, max: 5, step: 0.1 },
   still: { min: 0, max: 3, step: 0.1 },
+  loopTime: { min: 0.5, max: 5, step: 0.1 },
   maxClip: { min: 5, max: 30, step: 1 },
   evenCount: { min: 1, max: 8, step: 1 },
   pauseLength: { min: 0.3, max: 3, step: 0.1 },
   screen: { min: 320, max: 1920, step: 1 },
   videoWidth: { min: 240, max: 3840, step: 2 },
   videoHeight: { min: 240, max: 3840, step: 2 },
+  shotSide: { min: 200, max: 4000, step: 1 },
+  ...FRAME_LIMITS,
 } as const
+/** How high the browser window can be, in page pixels. */
+const VIEW_TALL = { min: 120, max: 4800 }
 
 export const MAX_OWN_STOPS = 12
 
@@ -165,6 +216,8 @@ const minLeg = (speed: number) => 0.6 * Math.min(1, FAST / speed)
 const minScrollNoStops = (speed: number) => 4 * Math.min(1, FAST / speed)
 /** When pauses fill the clip, the scrolling still gets this long in total. */
 const MIN_SCROLL_SQUEEZED = 1
+/** Back at the top, the last picture turns into the first one during this time. */
+const LOOP_REST = 0.4
 
 /* ---------------------------------------------------------------- timeline */
 
@@ -179,6 +232,8 @@ export interface Segment {
   stop: number
   /** Going past the start, or past the goal, would run into the top or the bottom of the page. */
   calm?: [boolean, boolean]
+  /** The way back to the top, for a video that repeats. */
+  back?: boolean
 }
 
 export interface Timeline {
@@ -193,7 +248,7 @@ export interface Timeline {
   easing: Easing
 }
 
-type TimingSettings = Easing & Pick<Settings, 'speed' | 'sameTime' | 'moveTime' | 'still' | 'maxClip' | 'pauseLength'>
+type TimingSettings = Easing & Pick<Settings, 'speed' | 'sameTime' | 'moveTime' | 'still' | 'maxClip' | 'pauseLength' | 'loop' | 'loopTime'>
 
 /** The longest clip doesn't count while every section has to be shown. */
 export const showsAll = (s: Pick<Settings, 'pauseMode' | 'wholePage'>) => s.pauseMode === 'sections' && s.wholePage
@@ -238,11 +293,16 @@ export function buildTimeline(s: TimingSettings, pageEnd: number, wanted: number
     if (!last) push('hold', s.pauseLength, points[i + 1], points[i + 1], i)
   })
   push('hold', s.still, end, end, -1)
+  if (s.loop && end > 0) {
+    segments.push({ kind: 'move', start: t, end: t + s.loopTime, from: end, to: 0, stop: -1, back: true })
+    t += s.loopTime
+    push('hold', LOOP_REST, 0, 0, -1)
+  }
 
   return { segments, duration: t, end, pageEnd, stops, easing }
 }
 
-const progressIn = (tl: Timeline, seg: Segment, t: number, seconds: number) => progressOf(seg.calm ? calmed(tl.easing, seg.calm) : tl.easing, t, seconds)
+const progressIn = (tl: Timeline, seg: Segment, t: number, seconds: number) => seg.back ? ease('smooth', t, 100) : progressOf(seg.calm ? calmed(tl.easing, seg.calm) : tl.easing, t, seconds)
 
 /** Scroll position at a moment in the video. */
 export function positionAt(tl: Timeline, time: number): number {
@@ -253,7 +313,7 @@ export function positionAt(tl: Timeline, time: number): number {
       return seg.from + (seg.to - seg.from) * p
     }
   }
-  return tl.end
+  return tl.segments.at(-1)?.to ?? tl.end
 }
 
 export interface FramePlan {
@@ -347,8 +407,9 @@ export function timelineFor(
   s: Settings,
   page: { height: number; sections: Section[] },
   own: number[],
+  view: ViewKey = shapeOf(s).view,
 ): Timeline {
-  const viewHeight = viewOf(shapeOf(s).view)!.height
+  const viewHeight = viewOf(view)!.height
   const pageEnd = pageEndFor(page.height, viewHeight)
   if (s.pauseMode === 'sections') {
     const timing = showsAll(s) ? { ...s, maxClip: Infinity } : s
@@ -371,6 +432,8 @@ export function timelineFor(
 /** The part of the video that belongs to one section, in frames. The picture of it is the last frame. */
 export interface Shot {
   label: string
+  /** Scroll position it rests at. */
+  y: number
   from: number
   /** Not included. */
   to: number
@@ -385,16 +448,22 @@ export function shotsOf(tl: Timeline, fps: number, sections: Section[]): Shot[] 
   const label = (y: number) =>
     (sections.find((x) => Math.abs(Math.round(x.stop) - y) <= 1) ?? sections.filter((x) => x.top <= y + 300).at(-1))?.label ?? ''
   const shots: Shot[] = []
-  const top = tl.segments.find((g) => g.from === 0 && g.kind === 'hold')
-  shots.push({ label: label(0), from: 0, to: top ? at(top.end) : 1 })
+  const top = tl.segments[0]?.kind === 'hold' ? tl.segments[0] : undefined
+  shots.push({ label: label(0), y: 0, from: 0, to: top ? at(top.end) : 1 })
   for (const [i, g] of tl.segments.entries()) {
-    if (g.kind !== 'move') continue
-    const rest = tl.segments[i + 1]
+    if (g.kind !== 'move' || g.back) continue
+    const next = tl.segments[i + 1]
+    const rest = next?.kind === 'hold' ? next : undefined
     const end = !rest || g.stop < 0
     shots.push({
       label: end && tl.end >= tl.pageEnd - 1 ? sections.at(-1)?.label ?? '' : label(g.to),
+      y: g.to,
       from: Math.max(at(g.start), at(g.end - LONGEST_APPROACH)), to: at((rest ?? g).end),
     })
   }
   return shots
 }
+
+/** Every place on the page that is worth a picture: the top, each section and the end. */
+export const placesOf = (s: Settings, page: { height: number; sections: Section[] }, view: ViewKey) =>
+  shotsOf(timelineFor({ ...DEFAULTS, output: s.output, shotSizes: s.shotSizes }, page, [], view), 30, page.sections).map(({ label, y }) => ({ label, y }))

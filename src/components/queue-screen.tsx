@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clapperboard, Clock, FolderOpen, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clapperboard, Clock, FolderOpen, Image as ImageIcon, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { QueueItem, QueueState } from '../../shared/queue'
 import { FORMATS, type PauseMode } from '../../shared/timeline'
@@ -7,15 +7,19 @@ import { Heading } from './field'
 import { expected } from './links-screen'
 import { Bar, LivePicture, madeOf, Making } from './loading'
 import { screenName } from './settings-panel'
+import { sizeLabel } from './shots-panel'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/client'
 import { desktop } from '@/lib/desktop'
 import { t, translate, type Msg } from '@/lib/i18n'
-import { speed } from '@/lib/storage'
+import { shotSpeed, speed } from '@/lib/storage'
 import { about, secs, size } from '@/lib/utils-format'
 import { cn } from '@/lib/utils'
 
 const EMPTY: QueueState = { folder: '', running: false, at: null, items: [] }
+
+/** With pictures in the queue, it speaks of more than videos. */
+const onlyVideos = (items: QueueItem[]) => items.every((i) => i.settings.output === 'video')
 
 /** The queue lives above the screens, so it goes on whatever you are looking at. */
 export function useQueue() {
@@ -27,7 +31,9 @@ export function useQueue() {
     // Every finished video makes the next guess of the time better.
     for (const i of items) {
       const before = known.current.find((x) => x.id === i.id)
-      if (i.state.status === 'done' && before && before.state.status !== 'done' && i.took && i.state.frames) speed.learn(i.settings, i.state.frames, i.took)
+      if (i.state.status !== 'done' || !before || before.state.status === 'done' || !i.took) continue
+      if (i.settings.output !== 'video') shotSpeed.learn(i.settings, i.took)
+      else if (i.state.frames) speed.learn(i.settings, i.state.frames, i.took - (i.gifTook ?? 0))
     }
     known.current = items
   }, [items])
@@ -44,7 +50,8 @@ export function useQueue() {
           const ok = q.items.filter((i) => i.state.status === 'done').length
           const bad = q.items.some((i) => i.state.status === 'error')
           if (!q.items.some((i) => i.state.status === 'waiting') && ok) {
-            desktop?.notify(bad ? t('Your videos are finished, with problems') : t('Your videos are ready'), t('{a} of {b} videos were made.', { a: ok, b: q.items.length }))
+            if (onlyVideos(q.items)) desktop?.notify(bad ? t('Your videos are finished, with problems') : t('Your videos are ready'), t('{a} of {b} videos were made.', { a: ok, b: q.items.length }))
+            else desktop?.notify(bad ? t('The queue is finished, with problems') : t('The queue is finished'), t('{a} of {b} are ready.', { a: ok, b: q.items.length }))
           }
         }
       } catch (e) {
@@ -90,6 +97,8 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
     return api.queue.state()
   })
   const at = now ? items.indexOf(now) : -1
+  const videos = onlyVideos(items)
+  const ratio = now ? (now.state.aspect ? 1 / now.state.aspect : now.width / now.height) : 1
   return (
     <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_21rem] gap-3">
       <section aria-label={t('Queue')} className="flex min-h-0 min-w-0 flex-col gap-3 rounded-xl border bg-card p-3">
@@ -110,25 +119,25 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
           <>
             <Heading value={t('{a} of {b}', { a: at + 1, b: items.length })}>{t('Rendering')}</Heading>
             <div className="[container-type:size] grid min-h-0 flex-1 place-items-center">
-              <div className="relative overflow-hidden rounded-md border bg-muted" style={{ aspectRatio: `${now.width} / ${now.height}`, width: `min(100cqw, 100cqh * ${now.width / now.height})` }}>
+              <div className="relative overflow-hidden rounded-md border bg-muted" style={{ aspectRatio: ratio, width: `min(100cqw, 100cqh * ${ratio})` }}>
                 {!!now.state.live && <LivePicture key={now.id} src={api.queue.live(`${now.id}-${now.state.live}`)} />}
               </div>
             </div>
             <p className="truncate text-sm font-medium" title={now.url}>{short(now.url)}</p>
-            <Making key={now.id} job={now.state} fps={now.settings.fps} />
+            <Making key={now.id} job={now.state} fps={now.settings.fps} shots={now.settings.output !== 'video'} />
           </>
         ) : (
           <div className="grid flex-1 content-center gap-1 text-center" role="status">
             {queue.waiting ? (
               <>
                 <p className="text-4xl font-semibold tracking-tight tabular-nums">{queue.waiting}</p>
-                <p className="text-sm">{t(queue.waiting === 1 ? 'video waiting' : 'videos waiting')}</p>
+                <p className="text-sm">{videos ? t(queue.waiting === 1 ? 'video waiting' : 'videos waiting') : t('waiting')}</p>
                 <p className="text-sm text-muted-foreground tabular-nums">{t('Takes {time} to make', { time: about(queue.secondsToGo) })}</p>
               </>
             ) : items.length ? (
               <>
                 {queue.failed ? <CircleAlert className="mx-auto size-8 text-destructive" aria-hidden /> : <CircleCheck className="mx-auto size-8 animate-in text-stop zoom-in-50" aria-hidden />}
-                <p className="mt-1 text-sm font-medium">{queue.done === items.length ? t('All videos are ready.') : t('{a} of {b} videos are ready.', { a: queue.done, b: items.length })}</p>
+                <p className="mt-1 text-sm font-medium">{queue.done === items.length ? videos ? t('All videos are ready.') : t('Everything is ready.') : videos ? t('{a} of {b} videos are ready.', { a: queue.done, b: items.length }) : t('{a} of {b} are ready.', { a: queue.done, b: items.length })}</p>
                 {!!queue.failed && <p className="text-sm text-muted-foreground">{t('{n} couldn’t be made.', { n: queue.failed })}</p>}
               </>
             ) : <p className="text-sm text-balance text-muted-foreground">{t('What is being rendered shows up here.')}</p>}
@@ -137,8 +146,8 @@ export function QueueScreen({ queue, onEdit, onMore }: { queue: QueueHook; onEdi
         <div className="space-y-2.5 border-t pt-3">
           {running && (
             <div className="space-y-1.5">
-              <p className="flex justify-between text-xs text-muted-foreground tabular-nums"><span>{t('All videos')}</span><span>{t('{time} left in total', { time: about(queue.secondsToGo) })}</span></p>
-              <Bar value={queue.progress ?? 0} label={t('All videos')} />
+              <p className="flex justify-between text-xs text-muted-foreground tabular-nums"><span>{videos ? t('All videos') : t('Everything')}</span><span>{t('{time} left in total', { time: about(queue.secondsToGo) })}</span></p>
+              <Bar value={queue.progress ?? 0} label={videos ? t('All videos') : t('Everything')} />
             </div>
           )}
           {folder && (
@@ -184,7 +193,7 @@ function List({ queue, onEdit, onRemove, onClear }: { queue: QueueHook; onEdit: 
   return (
     <>
       <div className="flex h-7 items-center gap-2">
-        <Heading>{t(items.length === 1 ? '{n} video' : '{n} videos', { n: items.length })}</Heading>
+        <Heading>{onlyVideos(items) ? t(items.length === 1 ? '{n} video' : '{n} videos', { n: items.length }) : t('{n} in the queue', { n: items.length })}</Heading>
         <div className="ml-auto flex gap-1">
           {!!queue.done && <Button variant="ghost" size="sm" onClick={() => onClear('done')}>{t('Clear finished')}</Button>}
           <Button variant="ghost" size="sm" onClick={() => onClear('all')} disabled={items.length === 1 && index === 0}><Trash2 /> {t('Remove all')}</Button>
@@ -207,12 +216,20 @@ function List({ queue, onEdit, onRemove, onClear }: { queue: QueueHook; onEdit: 
 function Row({ item, n, busy, onEdit, onRemove }: { item: QueueItem; n: number; busy: boolean; onEdit: () => void; onRemove: () => void }) {
   const { settings: s, state: { status, error, bytes } } = item
   const { file } = item
-  const extras = [s.preloader && t('preloader'), ...(s.pauseMode === 'none' ? [] : [s.clips && t('clips'), s.pictures !== 'none' && s.pictures.toUpperCase()])].filter(Boolean)
-  const details = [
+  const video = s.output === 'video'
+  const paused = s.pauseMode !== 'none'
+  const gif = s.gif === 'whole' || s.gif === 'both' || (s.gif === 'clips' && paused)
+  const extras = [
+    video && s.preloader && t('preloader'), video && s.loop && t('loop'), s.frame !== 'none' && t('frame'), ...(video ? [paused && s.clips && t('clips'), paused && s.pictures !== 'none' && s.pictures.toUpperCase(), gif && 'GIF'] : []),
+  ].filter(Boolean)
+  const details = (!video ? [
+    screenName(s.screen), s.output === 'hero' ? t('Hero only') : t('Every section'),
+    s.shotSizes.map(sizeLabel).join(', '), s.shotFormat.toUpperCase() + (s.shotSharp ? ' 2×' : ''), ...extras.map((x) => `+ ${x}`),
+  ] : [
     `${screenName(s.screen)} → ${s.format === 'custom' ? '' : `${FORMATS[s.format].label.split(' · ')[0]}, `}${item.width}×${item.height}`, `${s.fps} fps`, t(PAUSES[s.pauseMode]), ...extras.map((x) => `+ ${x}`),
-  ].join(' · ')
+  ]).join(' · ')
   const says = busy ? (status === 'recording' ? `${Math.floor(madeOf(item.state) * 100)}%` : status === 'finishing' ? t('Finishing') : t('Opening the page'))
-    : status === 'done' ? [item.duration && secs(item.duration), bytes && size(bytes)].filter(Boolean).join(' · ')
+    : status === 'done' ? [item.duration && secs(item.duration), !video && item.shots && t(item.shots === 1 ? '{n} picture' : '{n} pictures', { n: item.shots }), bytes && size(bytes), item.gifBytes && `GIF ${size(item.gifBytes)}`].filter(Boolean).join(' · ')
       : status === 'error' ? t('Failed') : item.duration ? secs(item.duration) : ''
   return (
     <li className={cn('flex h-13 items-center gap-3 border-b px-2 text-sm', busy && 'rounded-md border-transparent bg-stop/8')} aria-current={busy || undefined}>
@@ -229,12 +246,12 @@ function Row({ item, n, busy, onEdit, onRemove }: { item: QueueItem; n: number; 
       <div className="flex w-22 shrink-0 justify-end">
         {status === 'done' && file && (desktop ? (
           <>
-            <Button variant="ghost" size="icon-sm" aria-label={t('Open {name}', { name: item.name! })} title={t('Play the video')} onClick={() => desktop!.open(file)}><Play /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t('Open {name}', { name: item.name! })} title={video ? t('Play the video') : t('Open the picture')} onClick={() => desktop!.open(file)}>{video ? <Play /> : <ImageIcon />}</Button>
             <Button variant="ghost" size="icon-sm" aria-label={t('Show {name} in its folder', { name: item.name! })} title={t('Show in folder')} onClick={() => desktop!.show(file)}><FolderOpen /></Button>
           </>
-        ) : <Button asChild variant="ghost" size="icon-sm"><a href={api.queue.video(item.id)} target="_blank" rel="noreferrer" aria-label={t('Open {name}', { name: item.name! })} title={t('Play the video')}><Play /></a></Button>)}
-        {!busy && status !== 'done' && <Button variant="ghost" size="icon-sm" aria-label={t('Change video {n}', { n })} title={t('Change the settings')} onClick={onEdit}><Pencil /></Button>}
-        <Button variant="ghost" size="icon-sm" aria-label={t('Remove video {n}', { n })} title={t('Remove from the queue')} onClick={onRemove}><X /></Button>
+        ) : <Button asChild variant="ghost" size="icon-sm"><a href={api.queue.video(item.id)} target="_blank" rel="noreferrer" aria-label={t('Open {name}', { name: item.name! })} title={video ? t('Play the video') : t('Open the picture')}>{video ? <Play /> : <ImageIcon />}</a></Button>)}
+        {!busy && status !== 'done' && <Button variant="ghost" size="icon-sm" aria-label={t('Change number {n}', { n })} title={t('Change the settings')} onClick={onEdit}><Pencil /></Button>}
+        <Button variant="ghost" size="icon-sm" aria-label={t('Remove number {n}', { n })} title={t('Remove from the queue')} onClick={onRemove}><X /></Button>
       </div>
     </li>
   )

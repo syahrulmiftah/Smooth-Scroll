@@ -39,7 +39,7 @@ describe('sizes', () => {
   it('keeps the four standard formats exactly as they were', () => {
     for (const id of Object.keys(FORMATS) as FormatId[]) {
       const f = FORMATS[id]
-      expect(shapeOf({ ...DEFAULTS, format: id, clean: false })).toEqual({ width: f.width, height: f.height, view: f.aspect })
+      expect(shapeOf({ ...DEFAULTS, format: id, clean: false })).toMatchObject({ width: f.width, height: f.height, view: f.aspect })
       expect(viewOf(f.aspect)).toEqual({ width: 1440, height: VIEW_HEIGHT[f.aspect], clean: false })
     }
   })

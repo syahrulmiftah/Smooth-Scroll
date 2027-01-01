@@ -22,6 +22,8 @@ export function PageMap(p: {
   /** Returns the key to keep dragging: dragging a suggested stop makes it your own. */
   onGrab: (key: number) => number
   onMove: (key: number, y: number) => void
+  /** The markers can be chosen, but not moved. */
+  fixed?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const drag = useRef<{ key: number; offset: number } | 'look' | null>(null)
@@ -78,7 +80,7 @@ export function PageMap(p: {
       )}
       {p.markers.map((m, i) => (
         <div
-          key={m.key} data-pin={m.key} title={t('Stop {n}: drag to move', { n: i + 1 })} className="group absolute inset-x-0 -mt-2 h-4 cursor-ns-resize" style={{ top: pct(m.y) }}
+          key={m.key} data-pin={m.key} title={p.fixed ? t('Picture {n}', { n: i + 1 }) : t('Stop {n}: drag to move', { n: i + 1 })} className={cn('group absolute inset-x-0 -mt-2 h-4', p.fixed ? 'cursor-pointer' : 'cursor-ns-resize')} style={{ top: `max(0.5rem, ${pct(m.y)})` }}
         >
           <i className={cn('absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-stop group-hover:h-1', !m.inVideo && 'opacity-40')} />
           <span className={cn('absolute top-0 left-0 grid h-4 min-w-4 place-items-center rounded-r-sm bg-stop px-1 text-[10px] leading-none font-semibold text-stop-foreground', !m.inVideo && 'opacity-50', p.selected === m.key && 'ring-2 ring-foreground')}>{i + 1}</span>

@@ -6,7 +6,7 @@ import {
 } from '../shared/timeline'
 import type { Scan } from '../shared/api'
 import { LostFrame, PageError, Tab } from './chrome'
-import { Encoder, ffmpeg } from './encode'
+import { Encoder, ffmpeg, type EncoderOptions } from './encode'
 
 export interface Scouted {
   title: string
@@ -169,7 +169,7 @@ const LONGEST_INTRO = 12
 const NO_INTRO = 1.3
 
 /** Refreshes the page and records how it opens, until `hold` seconds after its loading animation. */
-async function recordIntro(tab: Tab, url: string, o: { file: string; fps: number; width: number; height: number; hold: number; signal?: AbortSignal; onFrame?: (jpeg: Buffer) => void }) {
+async function recordIntro(tab: Tab, url: string, o: Pick<EncoderOptions, 'file' | 'fps' | 'width' | 'height' | 'cover'> & { hold: number; signal?: AbortSignal; onFrame?: (jpeg: Buffer) => void }) {
   const dt = 1000 / o.fps
   const enc = new Encoder(o)
   let frames = 0
@@ -264,8 +264,10 @@ export interface RenderOptions {
   cuts?: number[]
   /** Also record how the page opens, into a file of its own, and let it rest for `hold` seconds after that. */
   intro?: { file: string; hold: number }
-  /** Frames to save as pictures. */
-  pictures?: { at: Map<number, string>; format: 'png' | 'jpg' }
+  /** Frames to save as pictures, as PNG. They still have to get their frame and their format. */
+  pictures?: Map<number, string>
+  /** Goes over the page: a window or a phone, and the background. */
+  cover?: string
   onProgress: (phase: 'opening' | 'recording' | 'finishing', done: number, total: number) => void
   /** Gets every frame that was drawn, to show how it's going. */
   onFrame?: (jpeg: Buffer) => void
@@ -273,19 +275,21 @@ export interface RenderOptions {
 }
 
 export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[]; frames: number; introFrames: number }> {
-  const f = typeof o.format === 'string' ? { ...FORMATS[o.format], view: FORMATS[o.format].aspect } : o.format
+  const f = typeof o.format === 'string' ? { ...FORMATS[o.format], view: FORMATS[o.format].aspect, page: { x: 0, y: 0, width: FORMATS[o.format].width, height: FORMATS[o.format].height } } : o.format
   const v = view(f.view)
   const plan = planFrames(o.timeline, o.fps)
   const dt = 1000 / o.fps
   o.onProgress('opening', 0, plan.length)
-  const tab = await openStepped(o.url, v, f.width / v.width, o.signal)
-  const size = { fps: o.fps, width: f.width, height: f.height }
+  const tab = await openStepped(o.url, v, f.page.width / v.width, o.signal)
+  const size = { fps: o.fps, width: f.width, height: f.height, cover: o.cover ? { file: o.cover, page: f.page } : undefined }
+  // A video that repeats ends on exactly the picture it begins with. After a preloader it can't.
+  const turn = o.timeline.segments.at(-2)?.back && !o.intro ? plan.filter((x) => x.segment === o.timeline.segments.at(-1)).length : 0
   const scroll: number[] = []
   let introFrames = 0
   let enc: Encoder | undefined
   try {
     if (o.intro) introFrames = (await recordIntro(tab, o.url, { ...size, ...o.intro, signal: o.signal, onFrame: o.onFrame })).frames
-    enc = new Encoder({ file: o.file, ...size, cuts: o.cuts })
+    enc = new Encoder({ file: o.file, ...size, cuts: o.cuts, fade: turn ? { from: plan.length - turn, frames: turn } : undefined })
     // Each stop belongs to the section it shows. If that section moves, so does the stop.
     const anchorFor = (y: number) => {
       if (y <= 0) return -1
@@ -312,10 +316,10 @@ export async function renderVideo(o: RenderOptions): Promise<{ scroll: number[];
       last = (await settledFrame(tab, dt)) ?? last
       if (!last) throw new Error('Chrome returned no picture.')
       await enc.write(last)
-      const picture = o.pictures?.at.get(i)
+      const picture = o.pictures?.get(i)
       if (picture) {
         // The same moment once more, but sharper than a frame of a video has to be.
-        const sharp = await tab.frame(0.01, o.pictures!.format === 'png' ? { format: 'png' } : { format: 'jpeg', quality: 98 })
+        const sharp = await tab.frame(0.01, { format: 'png' })
         if (sharp) await writeFile(picture, sharp)
       }
       o.onFrame?.(last)

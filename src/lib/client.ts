@@ -31,6 +31,9 @@ export const api = {
     live: (version: string) => `/api/queue/live.jpg?${version}`,
     video: (id: string) => `/api/queue/${id}/file`,
   },
+  /** Keeps an own picture for the background of a frame. */
+  background: (file: File) => call<{ name: string }>('/api/backgrounds', { method: 'POST', body: file }),
+  backgroundFile: (name: string) => `/api/backgrounds/${name}`,
   ai: () => call<{ command: string; args: string[]; env: Record<string, string> }>('/api/ai'),
   file: (pageId: string, view: ViewKey, name: 'map.jpg' | 'preview.mp4' | 'page.png' | 'live.jpg', version = '') => `/api/pages/${pageId}/${view}/${name}${version && `?${version}`}`,
 }

@@ -231,6 +231,14 @@
     return best
   }
 
+  /** What a section is called. A big "14" or "08:00" says less than the heading that explains it. */
+  const nameOf = ({ el, label }) => {
+    const says = (text) => /\p{L}{3}/u.test(text)
+    if (!label || says(label)) return label
+    const other = [...el.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')].find((h) => h.offsetHeight && says(textOf(h)))
+    return other ? textOf(other).slice(0, 60) : label
+  }
+
   /** One screen that stays put while its tall section scrolls by. */
   const holdsPinnedScene = (el) =>
     [...el.querySelectorAll('[data-ws-sticky]')].filter((c) => {
@@ -611,7 +619,7 @@
         height: Math.round(sec.height),
         stop: Math.max(0, Math.round(stop)),
         footer: sec.footer,
-        label: sec.label,
+        label: nameOf(sec),
         // Something that sticks moves by itself, so it can't tell whether the page moved.
         path: sec.held ? '' : pathOf(sec.el),
         header,

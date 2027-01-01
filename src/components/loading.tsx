@@ -203,28 +203,29 @@ function SetupScreen({ state, lost }: { state: SetupState | null; lost: string |
 }
 
 const MAKING: Msg[] = ['Open the page', 'Record every frame', 'Finish the video']
+const SHOOTING: Msg[] = ['Open the page', 'Take the pictures', 'Save them']
 type Job = { status: string; progress: number; secondsLeft?: number; frame?: number; frames?: number }
 const stepOf = (job: Job) => ({ opening: 0, recording: 1, finishing: 2 })[job.status] ?? 0
 /** How much of one video is made, from 0 to 1, opening the page included. */
 export const madeOf = (job: Job) => [0, 0.06 + job.progress * 0.91, 0.97][stepOf(job)]
 
-/** How far one video is. */
-export function Making({ job, fps }: { job: Job; fps: number }) {
+/** How far one video is, or the pictures of one page. */
+export function Making({ job, fps, shots }: { job: Job; fps: number; shots: boolean }) {
   const at = stepOf(job)
   const value = useSmooth(madeOf(job), [0.06, 0.97, 1][at])
-  const says = t((['Opening the page…', 'Recording frame by frame…', 'Finishing the video…'] as const)[at])
+  const says = t((shots ? ['Opening the page…', 'Taking the pictures…', 'Saving the pictures…'] as const : ['Opening the page…', 'Recording frame by frame…', 'Finishing the video…'] as const)[at])
   return (
     <div className="space-y-2.5">
       <div className="flex items-end justify-between gap-3">
         <p key={says} role="status" className="animate-in text-sm font-medium fade-in slide-in-from-bottom-1">{says}</p>
         <p className="text-2xl leading-none font-semibold tracking-tight tabular-nums">{Math.floor(value * 100)}%</p>
       </div>
-      <Bar value={value} label={t('Making the video')} />
+      <Bar value={value} label={says} />
       <p className="flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
-        <span>{at === 1 && job.frames ? t('{a} of {b} finished', { a: secs((job.frame ?? 0) / fps), b: secs(job.frames / fps) }) : at === 2 ? t('Almost there') : t('Loading everything before the first frame')}</span>
+        <span>{at === 1 && shots ? t(job.frame === 1 ? '{n} picture' : '{n} pictures', { n: job.frame ?? 0 }) : at === 1 && job.frames ? t('{a} of {b} finished', { a: secs((job.frame ?? 0) / fps), b: secs(job.frames / fps) }) : at === 2 ? t('Almost there') : shots ? t('Waiting until the page is still') : t('Loading everything before the first frame')}</span>
         {at === 1 && <span>{job.secondsLeft === undefined ? t('Working out the time') : job.secondsLeft < 5 ? t('A few seconds left') : t('{time} left', { time: about(job.secondsLeft) })}</span>}
       </p>
-      <Steps steps={MAKING} at={at} column />
+      <Steps steps={shots ? SHOOTING : MAKING} at={at} column />
     </div>
   )
 }

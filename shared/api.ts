@@ -39,6 +39,8 @@ export interface JobState {
   frames?: number
   /** Goes up with every new live picture. */
   live?: number
+  /** How high the live picture is for its width. */
+  aspect?: number
   bytes?: number
   error?: string
 }

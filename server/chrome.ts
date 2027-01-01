@@ -198,6 +198,15 @@ export class Tab {
     await this.quiet(4000)
   }
 
+  /** Opens the page once more, in a window of another size. For tabs that run in real time. */
+  async again(url: string, o: { width: number; height: number; scale: number }) {
+    await this.cdp.send('Emulation.setDeviceMetricsOverride', { width: o.width, height: o.height, deviceScaleFactor: o.scale, mobile: false })
+    await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await this.page.waitForFunction('document.readyState === "complete"', { timeout: 15000, polling: 200 }).catch(() => {})
+    await this.quiet(4000)
+    await this.page.evaluate('document.fonts && document.fonts.ready.then(() => 1)').catch(() => {})
+  }
+
   /** From here on, time in the page only moves by tick(). */
   async freeze() {
     this.frozen = true

@@ -81,7 +81,7 @@ export function Choice<T extends string>(p: {
   options: { value: T; label: string; icon?: ReactNode; title?: string }[]
   onChange: (v: T) => void
   help?: string
-  columns?: 2 | 3
+  columns?: 2 | 3 | 4
   disabled?: boolean
   /** The label is already there, above or beside it. */
   bare?: boolean
@@ -91,9 +91,9 @@ export function Choice<T extends string>(p: {
       {!p.bare && <Heading>{p.label}</Heading>}
       <ToggleGroup
         type="single" variant="outline" size="sm" spacing={1.5} aria-label={p.label} value={p.value} disabled={p.disabled}
-        onValueChange={(v) => v && p.onChange(v as T)} className={cn('grid w-full', p.columns === 3 ? 'grid-cols-3' : 'grid-cols-2')}
+        onValueChange={(v) => v && p.onChange(v as T)} className={cn('grid w-full', { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' }[p.columns ?? 2])}
       >
-        {p.options.map((o) => <ToggleGroupItem key={o.value} value={o.value} title={o.title} className={cn('w-full', picked)}>{o.icon}{o.label}</ToggleGroupItem>)}
+        {p.options.map((o) => <ToggleGroupItem key={o.value} value={o.value} title={o.title} className={cn('w-full', p.columns === 4 && 'px-1 text-xs', picked)}>{o.icon}{o.label}</ToggleGroupItem>)}
       </ToggleGroup>
       {p.help && <Help>{p.help}</Help>}
     </div>

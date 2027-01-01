@@ -40,10 +40,13 @@ export interface QueueItem {
   file?: string
   /** File name without ".mp4". */
   name?: string
-  /** How many sections were saved on their own. */
+  /** How many sections were saved on their own, or how many pictures were made without a video. */
   shots?: number
-  /** Seconds it took to make. */
+  /** Seconds it took to make, and how many of them went into its GIFs. */
   took?: number
+  gifTook?: number
+  /** Size of all its GIFs together. */
+  gifBytes?: number
 }
 
 export interface QueueState {

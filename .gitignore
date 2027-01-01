@@ -19,3 +19,6 @@ queue.json
 PLAN.md
 samples/
 .claude/settings.local.json
+
+# Own pictures used while developing
+/backgrounds/

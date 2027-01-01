@@ -5,8 +5,10 @@ import { Readable } from 'node:stream'
 import { createReadStream, statSync } from 'node:fs'
 import { Hono, type Context } from 'hono'
 import { cleanSettings } from '../shared/settings'
+import { isPictureName } from '../shared/frame'
 import { shapeOf, viewOf, type ViewKey } from '../shared/timeline'
 import { MAX_QUEUE, settingsFor, splitLinks } from '../shared/queue'
+import { backgroundFile, keepBackground } from './cover'
 import { queue, type Order } from './queue'
 import { ROOT } from './chrome'
 import { explain, openPage, pages } from './sessions'
@@ -101,6 +103,21 @@ app.get('/api/pages/:id/:view/:file', async (c) => {
   return c.json({ error: 'Not found' }, 404)
 })
 
+/* Own pictures for the background of a frame */
+app.post('/api/backgrounds', async (c) => {
+  const bytes = Buffer.from(await c.req.arrayBuffer())
+  if (!bytes.length || bytes.length > 60e6) return c.json({ error: 'That picture is too big. 60 MB is the most.' }, 400)
+  try {
+    return c.json({ name: await keepBackground(bytes) })
+  } catch (e) {
+    return c.json({ error: explain(e) }, 400)
+  }
+})
+app.get('/api/backgrounds/:name', (c) => {
+  const name = c.req.param('name')
+  return name && isPictureName(name) ? send(c, backgroundFile(name), 'image/jpeg') : c.json({ error: 'Not found' }, 404)
+})
+
 /** How an AI app starts server/mcp.ts. The installed app runs it with its own program file. */
 app.get('/api/ai', (c) => {
   const bundled = path.join(ROOT, 'server/mcp.mjs')
@@ -113,6 +130,7 @@ app.get('/api/ai', (c) => {
 const add = (c: Context, orders: Order[], instead?: string) => {
   const total = queue.items.length + orders.length
   if (total > MAX_QUEUE) return c.json({ error: `That would be ${total} videos in the queue. ${MAX_QUEUE} is the most.` }, 400)
+  if (orders.some((o) => o.settings.output !== 'video' && !o.settings.shotSizes.length)) return c.json({ error: 'Choose at least one size for the pictures.' }, 400)
   queue.add(orders, instead)
   return c.json(queue.state())
 }
@@ -164,7 +182,7 @@ app.delete('/api/queue/:id', (c) => {
 })
 app.get('/api/queue/:id/file', (c) => {
   const i = queue.items.find((x) => x.id === c.req.param('id'))
-  return i?.file ? send(c, i.file, 'video/mp4') : c.json({ error: 'Not found' }, 404)
+  return i?.file ? send(c, i.file, { '.png': 'image/png', '.jpg': 'image/jpeg' }[path.extname(i.file)] ?? 'video/mp4') : c.json({ error: 'Not found' }, 404)
 })
 
 /* The built interface */

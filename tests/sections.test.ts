@@ -27,6 +27,16 @@ const VISIBLE = (i: number) => `(async () => {
   const hit = document.elementFromPoint(r.left + 6, r.top + 8)
   return { top: Math.round(r.top), clear: !!hit && (hit === h || h.contains(hit)) } })()`
 
+it.concurrent('names a section after words, not after a big number', async () => {
+  const tab = await Tab.open({ url: `${site.base}/numbers.html`, viewHeight: 810, scale: 1, stepped: false })
+  try {
+    const r = await tab.run<{ sections: Section[] }>('__ws.scout()')
+    expect(r.sections.map((s) => s.label)).toEqual(['Studio', 'Days to finish a project', 'Coffee first', '404'])
+  } finally {
+    await tab.close()
+  }
+}, 60000)
+
 describe.each(ASPECTS)('%s', (aspect) => {
   it.concurrent.each(PAGES)('%s', async (name) => {
     const viewHeight = VIEW_HEIGHT[aspect]

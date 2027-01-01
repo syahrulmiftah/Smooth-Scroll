@@ -28,7 +28,7 @@ afterAll(async () => { await client.close(); site.close() })
 describe('an AI using the app', () => {
   it('is told what it can do', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_recordings', 'look_at_website', 'record_websites', 'recording_status'])
+    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_recordings', 'look_at_website', 'record_websites', 'recording_status', 'screenshot_websites'])
   })
 
   it('sees the page and its sections', async () => {
@@ -66,7 +66,29 @@ describe('an AI using the app', () => {
     expect(length).toBeLessThan(1.1 + 3.2)
   }, 90000)
 
+  it('takes pictures in several sizes, in a frame', async () => {
+    let r = await call('screenshot_websites', {
+      urls: [`${site.base}/phone.html`, `${site.base}/semantic.html`], sizes: [{ width: 800, height: 600 }, { width: 500, height: 900, name: 'Story' }], frame: 'browser', background: ['#ff0000'],
+    })
+    const id = /id "([^"]+)"/.exec(r.text)?.[1]
+    while (/^Still working/.test(r.text)) r = await call('recording_status', { id })
+    expect(r.text).toMatch(/^Finished: 2 of 2 pages/)
+    const dir = /2 pictures: in (.+)$/m.exec(r.text)![1]
+    const files = readdirSync(dir)
+    expect(files).toHaveLength(4)
+    for (const f of files) expect(f).toMatch(/-(800x600|story-500x900)\.png$/)
+    expect(await ffmpeg(['-i', path.join(dir, files.find((f) => f.includes('800x600'))!), '-f', 'null', '-'])).toMatch(/800x600/)
+  }, 90000)
+
+  it('makes GIFs and videos that repeat', async () => {
+    let r = await call('record_websites', { urls: [`${site.base}/phone.html`], video_size: { width: 400, height: 300 }, fps: 30, speed: 3000, pause_seconds: 0.3, still_seconds: 0.2, gif: 'whole', gif_width: 480, loop: true, loop_seconds: 0.5 })
+    const id = /id "([^"]+)"/.exec(r.text)?.[1]
+    while (/^Still working/.test(r.text)) r = await call('recording_status', { id })
+    expect(r.text).toMatch(/GIFs of [\d.]+ MB in the same folder/)
+  }, 90000)
+
   it('gets a clear answer when something is wrong', async () => {
+    expect((await call('screenshot_websites', { urls: ['a.com'], frame: 'plain', background_picture: 'C:\\nothing here.png' })).text).toContain('Use a PNG or JPG')
     expect((await call('record_websites', { urls: ['a.com'], motion: 'custom' })).text).toContain('bezier')
     expect(await call('record_websites', { urls: ['nope'] })).toMatchObject({ error: true, text: expect.stringContaining('nope') })
     expect((await call('record_websites', { urls: ['a.com', 'b.com'], pauses: 'own', stops: [100] })).text).toContain('one link')

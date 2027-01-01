@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { cleanCurve, type Bezier } from '../../shared/easing'
-import { cleanSettings } from '../../shared/settings'
-import { DEFAULTS, LIMITS, shapeOf, type Settings } from '../../shared/timeline'
+import { cleanSettings, cleanSizes } from '../../shared/settings'
+import { DEFAULTS, LIMITS, shapeOf, type Settings, type ShotSize } from '../../shared/timeline'
 
 const read = (key: string): unknown => {
   try {
@@ -60,6 +60,15 @@ export function useOwnCurves() {
   return [curves, setCurves] as const
 }
 
+/** As many own picture sizes as fit in the panel. */
+export const MOST_SIZES = 6
+/** Own picture sizes, whether they are chosen right now or not. */
+export function useOwnSizes() {
+  const [sizes, setSizes] = useState<ShotSize[]>(() => { const v = read('scroll.sizes'); return Array.isArray(v) ? cleanSizes(v).slice(-MOST_SIZES) : [] })
+  useEffect(() => write('scroll.sizes', sizes), [sizes])
+  return [sizes, setSizes] as const
+}
+
 export const lastUrl = {
   get: () => (typeof read('scroll.url') === 'string' ? (read('scroll.url') as string) : ''),
   set: (u: string) => write('scroll.url', u),
@@ -78,9 +87,21 @@ export const loadTime = {
 }
 /** Sizes that take equally long to make share one name. */
 const kind = (s: Settings) => { const { width, height } = shapeOf(s); return s.format === 'custom' ? `${width}x${height}` : s.format }
+/** Seconds it takes to photograph a page in one size. */
+const FIRST_SHOTS = { hero: 8, sections: 28 }
+export const shotSpeed = {
+  estimate: (s: Settings) => (s.output === 'video' ? 0 : s.shotSizes.length * ((read('scroll.shots') as Partial<typeof FIRST_SHOTS> | null)?.[s.output] ?? FIRST_SHOTS[s.output])),
+  learn: (s: Settings, seconds: number) => {
+    if (s.output === 'video') return
+    write('scroll.shots', { ...(read('scroll.shots') as object | null), [s.output]: shotSpeed.estimate(s) / s.shotSizes.length * 0.5 + (seconds / s.shotSizes.length) * 0.5 })
+  },
+}
+/** Seconds a GIF adds, on average, for every second of video in it. */
+const GIF = 0.35
 export const speed = {
   /** Seconds it takes to make this many seconds of video. */
-  estimate: (s: Settings, duration: number) => {
+  estimate: (s: Settings, duration: number): number => {
+    if (s.gif !== 'none') return speed.estimate({ ...s, gif: 'none' }, duration) + duration * GIF * (s.gif === 'both' ? 2 : 1)
     const { width, height } = shapeOf(s)
     const known = read('scroll.speed') as Speeds | null
     return OPENING + ((duration + (s.preloader ? PRELOADER + s.preloaderHold : 0)) * s.fps * (known?.[kind(s)] ?? FIRST_GUESS[s.format] ?? 15 + (width * height) / 55_000)) / 1000

@@ -113,7 +113,7 @@ describe('motion', () => {
     await ui.press('Add to the queue')
     await ui.press('Open the queue')
     await ui.until('\\+ preloader')
-    await ui.click('Remove video 1')
+    await ui.click('Remove number 1')
     await ui.until('The queue is empty')
     expect(ui.problems.filter((p) => !/400|404|favicon/.test(p))).toEqual([])
   }, 60000)

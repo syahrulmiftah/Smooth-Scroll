@@ -1,18 +1,22 @@
 // Lets an AI app make videos, over MCP. The AI app starts this file and talks to it through stdin and stdout.
 import { tmp } from './mcp-env'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
 import { cleanCurve } from '../shared/easing'
+import { FRAMES, isColour } from '../shared/frame'
+import { cleanSettings } from '../shared/settings'
 import { MAX_QUEUE, settingsFor } from '../shared/queue'
 import {
-  DEFAULTS, FORMATS, LIMITS, MAX_OWN_STOPS, MOTIONS, pageEndFor, sectionStops, shapeOf, viewOf, type FormatId, type Settings,
+  DEFAULTS, FORMATS, LIMITS, MAX_OWN_STOPS, MAX_SHOT_SIZES, MOTIONS, pageEndFor, sectionStops, shapeOf, viewOf, type FormatId, type Settings,
 } from '../shared/timeline'
 import { version } from '../package.json'
 import { cleanUrl } from './app'
+import { PageError } from './chrome'
+import { keepBackground } from './cover'
 import { ffmpeg } from './encode'
 import { queues, startQueue, type Queue } from './queue'
 import { scout } from './record'
@@ -30,6 +34,26 @@ const screen = z.union([z.enum(['phone', 'tablet', 'computer']), z.number().int(
 type Screen = z.infer<typeof screen>
 const widthOf = (s: Screen) => (typeof s === 'number' ? s : SCREENS[s])
 const within = (k: keyof typeof LIMITS) => z.number().min(LIMITS[k].min).max(LIMITS[k].max)
+
+const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/)
+/** A window or phone around the page, the same for videos and pictures. */
+const look = {
+  frame: z.enum(FRAMES).default('none').describe('Shows the page inside a drawn frame, on a background: plain (rounded corners), browser (a window with the address), or phone. The size of the result stays the same; the page gets smaller inside it. For phone, use the screen "phone".'),
+  background: z.array(colour).min(1).max(2).default([DEFAULTS.colour, DEFAULTS.colour2]).describe('Only with a frame: one colour, or two for a gradient, like ["#6366f1", "#ec4899"].'),
+  background_picture: z.string().optional().describe('Only with a frame, instead of colours: the whole path of a PNG or JPG on this computer.'),
+  frame_space: within('frameSpace').default(DEFAULTS.frameSpace).describe('Room around the frame, in percent of the shorter side.'),
+  frame_corners: within('frameRound').default(DEFAULTS.frameRound).describe('Rounded corners. A phone has its own.'),
+  frame_shadow: within('frameShadow').default(DEFAULTS.frameShadow).describe('Percent.'),
+}
+async function lookOf(a: z.infer<z.ZodObject<typeof look>>): Promise<Partial<Settings>> {
+  const [from, to] = a.background.filter(isColour)
+  const s: Partial<Settings> = {
+    frame: a.frame, frameSpace: a.frame_space, frameRound: a.frame_corners, frameShadow: a.frame_shadow, background: to ? 'gradient' : 'colour', colour: from, colour2: to ?? from,
+  }
+  if (a.frame === 'none' || !a.background_picture) return s
+  if (!existsSync(a.background_picture)) throw new PageError('That file couldn’t be read as a picture. Use a PNG or JPG.')
+  return { ...s, background: 'picture', backgroundPicture: await keepBackground(readFileSync(a.background_picture)) }
+}
 
 /** Tells the AI app that work is going on, if it wants to know. */
 function progress(ctx: ServerContext) {
@@ -58,13 +82,15 @@ function report(b: Queue) {
   const done = s.items.filter((i) => i.state.status === 'done').length
   const lines = s.items.map((i, n) => {
     const at = i.state.status
-    const what = at === 'done' ? `done, ${i.duration?.toFixed(1)} s: ${i.file}${i.shots ? ` (its ${i.shots} sections are in the same folder)` : ''}`
+    const shots = i.settings.output !== 'video'
+    const what = at === 'done' ? shots ? `done, ${i.shots} ${i.shots === 1 ? 'picture' : 'pictures'}: ${i.settings.output === 'hero' ? `in ${i.folder}` : path.dirname(i.file!)}`
+      : `done, ${i.duration?.toFixed(1)} s: ${i.file}${i.shots || i.gifBytes ? ` (${[i.shots && `its ${i.shots} sections`, i.gifBytes && `GIFs of ${(i.gifBytes / 1e6).toFixed(1)} MB`].filter(Boolean).join(' and ')} in the same folder)` : ''}`
       : at === 'error' ? `failed: ${i.state.error}` : at === 'recording' ? `recording, ${Math.floor(i.state.progress * 100)}%` : at === 'waiting' && !s.running ? 'stopped' : at
-    return `${n + 1}. ${i.url} at ${i.settings.screen} px, ${i.width}x${i.height}: ${what}`
+    return `${n + 1}. ${i.url} at ${i.settings.screen} px, ${shots ? i.settings.shotSizes.map((x) => `${x.width}x${x.height}`).join(', ') : `${i.width}x${i.height}`}: ${what}`
   })
   const head = s.running
     ? `Still working: ${done} of ${s.items.length} done${s.secondsLeft === undefined ? '' : `, about ${Math.ceil(s.secondsLeft)} seconds left`}. Call recording_status with id "${b.id}" to wait for the rest.`
-    : `Finished: ${done} of ${s.items.length} videos were made.`
+    : `Finished: ${done} of ${s.items.length} ${s.items.every((i) => i.settings.output !== 'video') ? 'pages were photographed' : 'videos were made'}.`
   const out = text([head, ...lines].join('\n'))
   return !s.running && !done ? { ...out, isError: true } : out
 }
@@ -76,13 +102,13 @@ const follow = (b: Queue, seconds: number, ctx: ServerContext) => {
     const over = s.items.filter((i) => ['done', 'error'].includes(i.state.status)).length
     const at = s.items.findIndex((i) => i.id === s.at)
     const now = s.items[at]
-    tell(over + (now?.state.progress ?? 0), s.items.length, now ? `Video ${at + 1} of ${s.items.length}: ${now.state.status}` : 'Waiting')
+    tell(over + (now?.state.progress ?? 0), s.items.length, now ? `${now.settings.output === 'video' ? 'Video' : 'Page'} ${at + 1} of ${s.items.length}: ${now.state.status}` : 'Waiting')
   })
 }
 
 function create() {
   const server = new McpServer({ name: 'website-scroll-video', title: 'Website Scroll Video', version }, {
-    instructions: 'Records public web pages as smooth scrolling MP4 videos on this computer. For most requests, one call to record_websites is enough; it takes many links and many screen widths at once. Use look_at_website first only when stops have to be chosen by hand. Recording takes roughly half a minute to a few minutes per video.',
+    instructions: 'Records public web pages as smooth scrolling MP4 videos on this computer, or takes pictures of them with screenshot_websites. For most requests, one call to record_websites is enough; it takes many links and many screen widths at once. Use look_at_website first only when stops have to be chosen by hand. Recording takes roughly half a minute to a few minutes per video.',
   })
 
   server.registerTool('record_websites', {
@@ -112,6 +138,12 @@ function create() {
       hide_banners: z.boolean().default(true).describe('Hide cookie banners and chat bubbles.'),
       section_clips: z.boolean().default(false).describe('Also save every section as a short MP4 of its own. Needs pauses.'),
       section_pictures: z.enum(['none', 'png', 'jpg']).default('none').describe('Also save every section as a picture. Needs pauses.'),
+      gif: z.enum(['none', 'clips', 'whole', 'both']).default('none').describe('Also save GIFs: of each section (needs pauses), of the whole video, or both. Of a long video they get very big.'),
+      gif_width: z.union([z.literal(480), z.literal(720), z.literal(1080)]).default(DEFAULTS.gifWidth),
+      gif_fps: z.union([z.literal(10), z.literal(15), z.literal(25)]).default(DEFAULTS.gifFps),
+      loop: z.boolean().default(false).describe('Scroll back to the top at the end, so that the video repeats without a jump. Not seamless together with record_preloader.'),
+      loop_seconds: within('loopTime').default(DEFAULTS.loopTime).describe('Only with loop: how long the way back to the top takes.'),
+      ...look,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   }, async (a, ctx) => {
@@ -126,6 +158,7 @@ function create() {
     if (problem) return problem
     const own = typeof a.video_size === 'object'
     const s: Settings = {
+      ...DEFAULTS, gif: a.gif, gifWidth: a.gif_width, gifFps: a.gif_fps, loop: a.loop, loopTime: a.loop_seconds,
       motion: a.motion, strength: a.curve_strength, curve: cleanCurve(a.bezier) ?? DEFAULTS.curve, bounce: a.bounce, settle: a.settle_seconds,
       speed: a.speed, sameTime: a.seconds_per_move !== undefined, moveTime: a.seconds_per_move ?? DEFAULTS.moveTime, preloader: a.record_preloader, preloaderHold: a.preloader_hold_seconds, still: a.still_seconds, maxClip: a.max_seconds ?? DEFAULTS.maxClip, wholePage: a.max_seconds === undefined,
       pauseMode: a.pauses, evenCount: a.pause_count, pauseLength: a.pause_seconds, fps: a.fps, clean: a.hide_banners, clips: a.section_clips, pictures: a.section_pictures, screen: widths[0],
@@ -135,6 +168,7 @@ function create() {
     }
     let b: Queue
     try {
+      Object.assign(s, await lookOf(a))
       b = startQueue(urls.flatMap((url) => widths.map((w) => ({
         url, own: a.stops, settings: { ...settingsFor(s, w, !own && a.video_size === 'fit'), pauseMode: a.pauses },
       }))))
@@ -145,9 +179,43 @@ function create() {
     return report(b)
   })
 
+  server.registerTool('screenshot_websites', {
+    title: 'Take pictures of websites',
+    description: `Takes sharp pictures of every link in every size, without making a video, and saves them in a new folder where the user keeps their videos. Each page is really laid out in each size. Taken after the loading animation. Returns after ${PATIENCE} seconds at the latest; if work is left, call recording_status until it is finished.`,
+    inputSchema: z.object({
+      urls: z.array(z.string()).min(1).max(MAX_QUEUE).describe('Links to take pictures of.'),
+      what: z.enum(['hero', 'sections']).default('hero').describe('hero: one picture of what the page opens on. sections: one of every section.'),
+      sizes: z.array(z.object({ width: within('shotSide').int(), height: within('shotSide').int(), name: z.string().max(30).optional().describe('Used in the file name.') })).min(1).max(MAX_SHOT_SIZES).default([{ width: 1920, height: 1080 }])
+        .describe('Sizes in pixels, such as 1920x1080, 1600x1200, 1080x1080, 1080x1350, 1080x1920 or 1200x630 for link previews.'),
+      screens: z.array(screen).min(1).max(20).default(['computer']).describe('How wide the page is laid out: phone (390), tablet (820), computer (1440), or any width in pixels from 320 to 1920. Every link is photographed once per screen, in all sizes.'),
+      format: z.enum(['png', 'jpg']).default('png'),
+      double_sharpness: z.boolean().default(false).describe('Twice as many pixels both ways.'),
+      hide_banners: z.boolean().default(true).describe('Hide cookie banners and chat bubbles.'),
+      ...look,
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a, ctx) => {
+    const bad = a.urls.filter((u) => !cleanUrl(u))
+    if (bad.length) return failed(`Not a web address: ${bad.slice(0, 5).join(', ')}`)
+    const urls = [...new Set(a.urls.map((u) => cleanUrl(u)!))]
+    const widths = [...new Set(a.screens.map(widthOf))]
+    if (urls.length * widths.length > MAX_QUEUE) return failed(`That is ${urls.length * widths.length} pages. ${MAX_QUEUE} at a time is the most.`)
+    const problem = await tools()
+    if (problem) return problem
+    let b: Queue
+    try {
+      const s = cleanSettings({ ...DEFAULTS, output: a.what, shotSizes: a.sizes, shotFormat: a.format, shotSharp: a.double_sharpness, clean: a.hide_banners, ...await lookOf(a) })
+      b = startQueue(urls.flatMap((url) => widths.map((w) => ({ url, settings: settingsFor(s, w, false) }))))
+    } catch (e) {
+      return failed(explain(e))
+    }
+    await follow(b, PATIENCE, ctx)
+    return report(b)
+  })
+
   server.registerTool('recording_status', {
     title: 'Check on recordings',
-    description: 'Waits for recordings started with record_websites, and says how far they are. Returns as soon as all are finished.',
+    description: 'Waits for recordings started with record_websites, or pictures started with screenshot_websites, and says how far they are. Returns as soon as all are finished.',
     inputSchema: z.object({
       id: z.string().describe('The id that record_websites gave.'),
       wait_seconds: z.number().min(0).max(PATIENCE).default(PATIENCE),

@@ -41,9 +41,9 @@ describe('names and shapes', () => {
     expect(shots.map((x) => (x.to - x.from) / 30)).toEqual([1, 1.5, 3.5, 1.6])
     // A page without pauses still has its top and its end, and one that doesn't scroll just the top.
     expect(shotsOf(buildTimeline(s, 9600, []), 30, all).map((x) => x.label)).toEqual(['Hero', 'Footer'])
-    expect(shotsOf(buildTimeline(s, 0, []), 30, all.slice(0, 1))).toEqual([{ label: 'Hero', from: 0, to: 30 }])
+    expect(shotsOf(buildTimeline(s, 0, []), 30, all.slice(0, 1))).toEqual([{ label: 'Hero', y: 0, from: 0, to: 30 }])
     // Without a still at the top there is a picture of it, but nothing to make a clip of.
-    expect(shotsOf(buildTimeline({ ...s, still: 0 }, 9600, [1000]), 30, all)[0]).toEqual({ label: 'Hero', from: 0, to: 1 })
+    expect(shotsOf(buildTimeline({ ...s, still: 0 }, 9600, [1000]), 30, all)[0]).toEqual({ label: 'Hero', y: 0, from: 0, to: 1 })
   })
 })
 
